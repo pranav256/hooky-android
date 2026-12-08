@@ -6,7 +6,7 @@ import org.junit.Test
 
 class ClipPreviewTest {
     @Test
-    fun previewKeepsSourceTimesAndClipsCaptionsAtBothTrimBoundaries() {
+    fun previewConvertsSourceTimesAndClipsCaptionsAtBothTrimBoundaries() {
         val hook = HookSuggestion(
             id = "preview",
             title = "Selected cut",
@@ -25,9 +25,9 @@ class ClipPreviewTest {
 
         assertEquals(
             listOf(
-                ExportCaptionCue(60_000, 61_000, "Crosses start"),
-                ExportCaptionCue(62_000, 64_000, "Within the cut"),
-                ExportCaptionCue(69_000, 70_000, "Crosses end"),
+                ExportCaptionCue(0, 1_000, "Crosses start"),
+                ExportCaptionCue(2_000, 4_000, "Within the cut"),
+                ExportCaptionCue(9_000, 10_000, "Crosses end"),
             ),
             previewCaptionCues(hook),
         )
