@@ -32,6 +32,17 @@ import dev.hooky.android.storage.ProjectRecord
 
 private data class CaptionDraft(val id: Long, val start: String, val end: String, val text: String)
 
+private val captionPresets = listOf(
+    "gold" to "Gold",
+    "default" to "White",
+    "clean" to "Clean",
+    "minimal" to "Minimal",
+    "yellow" to "Yellow",
+    "emerald" to "Emerald",
+    "crimson" to "Crimson",
+    "none" to "Off",
+)
+
 @Composable
 internal fun ClipEditor(
     project: ProjectRecord,
@@ -53,6 +64,11 @@ internal fun ClipEditor(
     var cropY by remember(project.id, hook.id) { mutableFloatStateOf(hook.cropY) }
     var framing by remember(project.id, hook.id) { mutableStateOf(if (project.framing == "fit") "fit" else "center") }
     var captionStyle by remember(project.id, hook.id) { mutableStateOf(project.captionStyle) }
+    val selectedCaptionStyle = when (captionStyle) {
+        "titanium" -> "gold"
+        "hormozi" -> "yellow"
+        else -> captionStyle
+    }
     var captions by remember(project.id, hook.id) {
         mutableStateOf(hook.captions.mapIndexed { index, cue ->
             CaptionDraft(index.toLong(), formatClipTime(cue.startMs), formatClipTime(cue.endMs), cue.text)
@@ -193,10 +209,21 @@ internal fun ClipEditor(
         }
         item {
             Text("Captions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorChoice("Show captions", captionStyle == "default", canEdit, Modifier.weight(1f)) { captionStyle = "default"; clearFeedback() }
-                EditorChoice("Hide captions", captionStyle == "none", canEdit, Modifier.weight(1f)) { captionStyle = "none"; clearFeedback() }
+            Text("Caption style", style = MaterialTheme.typography.labelLarge)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                captionPresets.chunked(2).forEach { presets ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        presets.forEach { (style, label) ->
+                            EditorChoice(label, selectedCaptionStyle == style, canEdit, Modifier.weight(1f)) {
+                                captionStyle = style
+                                clearFeedback()
+                            }
+                        }
+                    }
+                }
             }
+            val selectedLabel = captionPresets.firstOrNull { it.first == selectedCaptionStyle }?.second ?: captionStyle
+            Text("Selected: $selectedLabel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("${captions.size} captions. Edit text and source timestamps below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Saving keeps captions inside this clip. Captions outside it are excluded, and overlapping captions are trimmed.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
