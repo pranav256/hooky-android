@@ -21,6 +21,7 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +30,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 
 private const val API_ORIGIN = "https://generativelanguage.googleapis.com"
 private const val MAX_VIDEO_READ_CHUNK_BYTES = 64 * 1024
@@ -375,6 +377,7 @@ class GeminiHookyAnalyzer(
                 throw IOException("Gemini video processing took too long. You can retry analysis.")
             }
             cancellableDelay(PROCESSING_POLL_INTERVAL_MS, cancellation)
+            validateFileName(file.name)
             val response = request(
                 url = URL("$API_ORIGIN/v1beta/${encodePathSegment(file.name)}"),
                 method = "GET",
@@ -401,7 +404,6 @@ class GeminiHookyAnalyzer(
         sourceCaptions: List<CaptionCueUi>,
         cancellation: AtomicBoolean,
     ): List<HookSuggestion> {
-        validateFileReference(file)
         val endpoint = URL("$API_ORIGIN/v1beta/models/$model:generateContent")
         val body = buildGenerateContentBody(file, mimeType, sourceDurationMs, topic, sourceCaptions)
             .toString().toByteArray(StandardCharsets.UTF_8)
@@ -469,11 +471,7 @@ class GeminiHookyAnalyzer(
             }
             ensureActive(cancellation)
             val status = connection.responseCode
-            val responseStream = if (status in 200..299 || status == UPLOAD_RESUME_INCOMPLETE_STATUS) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
+            val responseStream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = if (responseStream == null) ByteArray(0) else responseStream.use(::readBoundedResponse)
             val responseHeaders = listOf(
                 "X-Goog-Upload-URL",
@@ -512,19 +510,21 @@ class GeminiHookyAnalyzer(
         val name = file.optString("name", "")
         val uri = file.optString("uri", "")
         val state = file.optString("state").takeIf(String::isNotBlank)
-        val result = GeminiFile(name, uri, state)
-        validateFileReference(result)
-        return result
+        return GeminiFile(name, uri, state).also(::validateFileReference)
     }
 
     private fun validateFileReference(file: GeminiFile) {
-        if (!file.name.startsWith("files/") || file.name.removePrefix("files/").isBlank() ||
-            file.name.any { !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/_-") }
-        ) throw IOException("Gemini returned an invalid video file reference.")
+        validateFileName(file.name)
         val parsed = runCatching { URL(file.uri) }.getOrNull()
         if (parsed?.protocol != "https" || parsed.host != API_HOST || parsed.userInfo != null || parsed.port != -1) {
             throw IOException("Gemini returned an invalid video file reference.")
         }
+    }
+
+    private fun validateFileName(name: String) {
+        if (!name.startsWith("files/") || name.removePrefix("files/").isBlank() ||
+            name.any { !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/_-") }
+        ) throw IOException("Gemini returned an invalid video file reference.")
     }
 
     private fun validateUploadUrl(value: String): String {
@@ -618,39 +618,56 @@ class GeminiHookyAnalyzer(
     }
 
     private fun parseHooks(response: String, sourceDurationMs: Long): List<HookSuggestion> {
-        val root = try {
-            JSONObject(extractJsonObject(response))
+        val value = try {
+            JSONTokener(extractJsonValue(response)).nextValue()
         } catch (error: JSONException) {
             throw IOException("Gemini returned malformed hook data.", error)
         }
-        val hooks = root.optJSONArray("hooks") ?: throw IOException("Gemini returned incomplete hook data.")
+        val hooks = when (value) {
+            is JSONArray -> value
+            is JSONObject -> {
+                val key = when {
+                    value.has("hooks") -> "hooks"
+                    value.has("suggestions") -> "suggestions"
+                    else -> throw IOException("Gemini returned incomplete hook data.")
+                }
+                value.optJSONArray(key) ?: throw IOException("Gemini returned incomplete hook data.")
+            }
+            else -> throw IOException("Gemini returned incomplete hook data.")
+        }
         val result = ArrayList<HookSuggestion>(hooks.length())
         for (index in 0 until hooks.length()) {
             val item = hooks.optJSONObject(index) ?: throw IOException("Gemini returned an invalid hook.")
-            val id = item.optString("id").ifBlank { "hook-${index + 1}" }
-            val title = item.optString("title", "")
-            val reason = item.optString("reason", "")
-            val startMs = item.optLongStrict("startMs") ?: throw IOException("Gemini returned an invalid hook timestamp.")
-            val endMs = item.optLongStrict("endMs") ?: throw IOException("Gemini returned an invalid hook timestamp.")
-            val cropX = item.optDouble("cropX", 0.5)
-            val cropY = item.optDouble("cropY", 0.5)
-            if (id.isBlank() || id.length > MAX_TITLE_LENGTH || '\u0000' in id ||
-                title.isBlank() || title.codePointCount(0, title.length) > MAX_TITLE_LENGTH || '\u0000' in title ||
+            val id = item.stringAlias("id", "hookId") ?: "hook-${index + 1}"
+            val title = item.stringAlias("title", "name")
+                ?: throw IOException("Gemini returned an invalid hook title.")
+            val reason = item.stringAlias("reason", "why").orEmpty()
+            val startMs = item.timestampAlias("startMs", "start_ms", "start", "startSeconds", "start_seconds")
+                ?: throw IOException("Gemini returned an invalid hook timestamp.")
+            val endMs = item.timestampAlias("endMs", "end_ms", "end", "endSeconds", "end_seconds")
+                ?: throw IOException("Gemini returned an invalid hook timestamp.")
+            val cropX = item.numberAlias(0.5, "cropX", "crop_x")
+            val cropY = item.numberAlias(0.5, "cropY", "crop_y")
+            if (id.trim().isEmpty() || id.codePointCount(0, id.length) > MAX_TITLE_LENGTH || '\u0000' in id ||
+                title.trim().isEmpty() || title.codePointCount(0, title.length) > MAX_TITLE_LENGTH || '\u0000' in title ||
                 startMs < 0 || endMs <= startMs || endMs > sourceDurationMs ||
                 !cropX.isFinite() || !cropY.isFinite() || cropX !in 0.0..1.0 || cropY !in 0.0..1.0
             ) throw IOException("Gemini suggested a hook outside the source video.")
 
-            val captions = item.optJSONArray("captions") ?: JSONArray()
+            val captions = item.arrayAlias("captions", "cues")
             if (captions.length() > MAX_HOOK_CAPTIONS) throw IOException("Gemini returned too many captions for a hook.")
             val seenRanges = HashSet<Pair<Long, Long>>()
             val captionCues = buildList {
                 for (captionIndex in 0 until captions.length()) {
                     val cue = captions.optJSONObject(captionIndex) ?: throw IOException("Gemini returned an invalid caption.")
-                    val captionStart = cue.optLongStrict("startMs") ?: throw IOException("Gemini returned an invalid caption timestamp.")
-                    val captionEnd = cue.optLongStrict("endMs") ?: throw IOException("Gemini returned an invalid caption timestamp.")
-                    val captionText = cue.optString("text", "")
+                    val captionStart = cue.timestampAlias("startMs", "start_ms", "start", "startSeconds", "start_seconds")
+                        ?: throw IOException("Gemini returned an invalid caption timestamp.")
+                    val captionEnd = cue.timestampAlias("endMs", "end_ms", "end", "endSeconds", "end_seconds")
+                        ?: throw IOException("Gemini returned an invalid caption timestamp.")
+                    val captionText = cue.stringAlias("text", "caption", "value")
+                        ?: throw IOException("Gemini returned an invalid caption text.")
                     if (captionStart < startMs || captionEnd <= captionStart || captionEnd > endMs ||
-                        captionText.isBlank() || captionText.codePointCount(0, captionText.length) > MAX_CAPTION_LENGTH ||
+                        captionText.trim().isEmpty() || captionText.codePointCount(0, captionText.length) > MAX_CAPTION_LENGTH ||
                         '\u0000' in captionText || !seenRanges.add(captionStart to captionEnd)
                     ) throw IOException("Gemini returned a caption outside its hook.")
                     add(CaptionCueUi(captionStart, captionEnd, captionText))
@@ -693,25 +710,46 @@ class GeminiHookyAnalyzer(
         throw IOException("Gemini returned malformed response data.", error)
     }
 
-    private fun extractJsonObject(input: String): String {
+    private fun extractJsonValue(input: String): String {
         val trimmed = input.trim()
-            .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
-            .removeSuffix("```").trim()
-        val start = trimmed.indexOf('{')
-        if (start < 0) throw IOException("Gemini returned malformed hook data.")
-        var depth = 0
-        var inString = false
-        var escaped = false
-        for (index in start until trimmed.length) {
-            val char = trimmed[index]
-            if (inString) {
-                if (escaped) escaped = false
-                else if (char == '\\') escaped = true
-                else if (char == '"') inString = false
-            } else when (char) {
-                '"' -> inString = true
-                '{' -> depth++
-                '}' -> if (--depth == 0) return trimmed.substring(start, index + 1)
+        val unfenced = if (trimmed.startsWith("```")) {
+            trimmed.lines().drop(1).takeWhile { !it.trimStart().startsWith("```") }.joinToString("\n")
+        } else {
+            trimmed
+        }
+        runCatching { JSONTokener(unfenced).nextValue() }.getOrNull()?.let { parsed ->
+            if (parsed is JSONObject || parsed is JSONArray) return unfenced.trim()
+        }
+        for (start in unfenced.indices) {
+            if (unfenced[start] != '{' && unfenced[start] != '[') continue
+            val stack = ArrayDeque<Char>()
+            var inString = false
+            var escaped = false
+            for (index in start until unfenced.length) {
+                val char = unfenced[index]
+                if (inString) {
+                    when {
+                        escaped -> escaped = false
+                        char == '\\' -> escaped = true
+                        char == '"' -> inString = false
+                    }
+                    continue
+                }
+                when (char) {
+                    '"' -> inString = true
+                    '{' -> stack.addLast('}')
+                    '[' -> stack.addLast(']')
+                    '}', ']' -> {
+                        if (stack.lastOrNull() != char) break
+                        stack.removeLast()
+                        if (stack.isEmpty()) {
+                            val candidate = unfenced.substring(start, index + 1)
+                            val parsed = runCatching { JSONTokener(candidate).nextValue() }.getOrNull()
+                            if (parsed is JSONObject || parsed is JSONArray) return candidate
+                            break
+                        }
+                    }
+                }
             }
         }
         throw IOException("Gemini returned malformed hook data.")
@@ -898,10 +936,53 @@ class GeminiHookyAnalyzer(
     }
 }
 
-private fun JSONObject.optLongStrict(name: String): Long? {
-    val value = opt(name)
-    return when (value) {
-        is Number -> value.toLong().takeIf { value.toDouble() == it.toDouble() }
-        else -> null
+private fun JSONObject.stringAlias(vararg keys: String): String? {
+    for (key in keys) {
+        if (!has(key)) continue
+        return opt(key) as? String ?: throw IOException("Gemini returned an invalid $key value.")
     }
+    return null
+}
+
+private fun JSONObject.arrayAlias(vararg keys: String): JSONArray {
+    for (key in keys) {
+        if (!has(key)) continue
+        return optJSONArray(key) ?: throw IOException("Gemini returned an invalid $key list.")
+    }
+    return JSONArray()
+}
+
+private fun JSONObject.numberAlias(default: Double, vararg keys: String): Double {
+    for (key in keys) {
+        if (!has(key)) continue
+        val value = opt(key)
+        val number = when (value) {
+            is Number -> value.toDouble()
+            is String -> value.trim().toDoubleOrNull()
+            else -> null
+        }?.takeIf(Double::isFinite)
+            ?: throw IOException("Gemini returned an invalid $key number.")
+        return number
+    }
+    return default
+}
+
+private fun JSONObject.timestampAlias(vararg keys: String): Long? {
+    for (key in keys) {
+        if (!has(key)) continue
+        val value = opt(key)
+        val number = when (value) {
+            is Number -> value.toDouble()
+            is String -> value.trim().toDoubleOrNull()
+            else -> null
+        }?.takeIf(Double::isFinite)
+            ?: throw IOException("Gemini returned an invalid $key timestamp.")
+        val isSeconds = key.contains("second", ignoreCase = true) || key == "start" || key == "end"
+        val milliseconds = if (isSeconds) number * 1_000.0 else number
+        if (!milliseconds.isFinite() || milliseconds < Long.MIN_VALUE.toDouble() || milliseconds >= Long.MAX_VALUE.toDouble()) {
+            throw IOException("Gemini returned an out-of-range $key timestamp.")
+        }
+        return milliseconds.roundToLong()
+    }
+    return null
 }
