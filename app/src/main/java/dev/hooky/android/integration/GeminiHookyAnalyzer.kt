@@ -843,6 +843,7 @@ class GeminiHookyAnalyzer(
         private val cancellation: AtomicBoolean,
     ) : AutoCloseable {
         private val uri: Uri = source.localUri
+        private val sourceMimeType: String = source.mimeType
         private val declaredSizeBytes = source.sizeBytes?.takeIf { it > 0L } ?: querySize()
         private var stream: InputStream? = null
         private var bytesRead = 0L
@@ -850,7 +851,7 @@ class GeminiHookyAnalyzer(
 
         fun sizeBytes(): Long = declaredSizeBytes
 
-        fun mimeType(): String = source.mimeType
+        fun mimeType(): String = sourceMimeType
 
         @Synchronized
         fun seekTo(offset: Long) {

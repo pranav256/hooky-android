@@ -5,8 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import dev.hooky.android.integration.GeminiHookyAnalyzer
-import dev.hooky.android.integration.KotlinHookyDomain
 import dev.hooky.android.ui.HookyApp
+import dev.hooky.android.ui.KotlinHookyDomain
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
