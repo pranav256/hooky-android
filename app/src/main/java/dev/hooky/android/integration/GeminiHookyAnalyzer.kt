@@ -43,6 +43,7 @@ private const val MAX_CAPTION_LENGTH = 1_000
 private const val REQUEST_TIMEOUT_MS = 30 * 60 * 1000
 private const val PROCESSING_TIMEOUT_MS = 2 * 60 * 60 * 1000L
 private const val PROCESSING_POLL_INTERVAL_MS = 5_000L
+private const val UPLOAD_RESUME_INCOMPLETE_STATUS = 308
 
 /** Performs Gemini Files upload and hook analysis without passing video bytes through JNI. */
 class GeminiHookyAnalyzer(
@@ -253,7 +254,7 @@ class GeminiHookyAnalyzer(
         if (response.status == 404 || response.status == 410) {
             throw IOException("The saved Gemini upload session expired. Start the upload again.")
         }
-        if (response.status !in 200..299 && response.status != HttpURLConnection.HTTP_PERM_REDIRECT) {
+        if (response.status !in 200..299 && response.status != UPLOAD_RESUME_INCOMPLETE_STATUS) {
             throw statusError(response.status)
         }
         if (response.header("X-Goog-Upload-Status").equals("final", ignoreCase = true)) {
@@ -297,7 +298,7 @@ class GeminiHookyAnalyzer(
         if (finalChunk && response.status in 200..299) {
             return UploadState.Finalized(parseGeminiFile(response.body))
         }
-        if (response.status == HttpURLConnection.HTTP_PERM_REDIRECT || response.status in 200..299) {
+        if (response.status == UPLOAD_RESUME_INCOMPLETE_STATUS || response.status in 200..299) {
             val rawOffset = response.header("X-Goog-Upload-Size-Received")
                 ?: return queryUploadState(uploadUrl, cancellation)
             val nextOffset = rawOffset.toLongOrNull()
@@ -468,7 +469,7 @@ class GeminiHookyAnalyzer(
             }
             ensureActive(cancellation)
             val status = connection.responseCode
-            val responseStream = if (status in 200..299 || status == HttpURLConnection.HTTP_PERM_REDIRECT) {
+            val responseStream = if (status in 200..299 || status == UPLOAD_RESUME_INCOMPLETE_STATUS) {
                 connection.inputStream
             } else {
                 connection.errorStream
@@ -608,7 +609,8 @@ class GeminiHookyAnalyzer(
             ?: throw IOException("Gemini returned an incomplete response.")
         val text = buildString {
             for (index in 0 until parts.length()) {
-                parts.optJSONObject(index)?.optString("text")?.takeIf(String::isNotEmpty)?.let(::append)
+                val partText = parts.optJSONObject(index)?.optString("text") ?: ""
+                if (partText.isNotEmpty()) append(partText)
             }
         }
         if (text.isBlank()) throw IOException("Gemini returned an incomplete response.")
@@ -685,8 +687,6 @@ class GeminiHookyAnalyzer(
         }
     }
 
-    private fun requestUrl(path: String): URL = URL("$API_ORIGIN$path")
-
     private fun parseJsonObject(bytes: ByteArray): JSONObject = try {
         JSONObject(String(bytes, StandardCharsets.UTF_8))
     } catch (error: JSONException) {
@@ -760,15 +760,18 @@ class GeminiHookyAnalyzer(
     private fun isRetryableStatus(status: Int): Boolean = status == 408 || status == 429 || status in 500..599
 
     private fun validateModelName(model: String) {
-        if (model.isBlank() || model.any { !(it.isLetterOrDigit() || it in "._-") }) {
+        if (model.isBlank() || model.any {
+                !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-")
+            }
+        ) {
             throw IOException("Gemini model name is invalid.")
         }
     }
 
     private fun validateVideoMime(mimeType: String) {
         val subtype = mimeType.substringBefore(';').trim().removePrefix("video/")
-        if (!mimeType.startsWith("video/") || subtype.isBlank() || subtype.any {
-                !(it.isLetterOrDigit() || it in "!#$&^_.+-")
+        if ('\r' in mimeType || '\n' in mimeType || !mimeType.startsWith("video/") || subtype.isBlank() || subtype.any {
+                !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "!#$&^_.+-")
             }
         ) throw IOException("The selected file is not a supported video.")
     }
