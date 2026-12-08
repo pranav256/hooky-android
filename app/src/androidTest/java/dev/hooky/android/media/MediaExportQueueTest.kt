@@ -3,9 +3,12 @@ package dev.hooky.android.media
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import dev.hooky.android.HookyApplication
 import dev.hooky.android.storage.ProjectRecord
+import dev.hooky.android.storage.JobRecord
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -15,10 +18,39 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
 class MediaExportQueueTest {
+    @Test
+    fun cancellingOneClipKeepsItsDependentClipQueued() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<HookyApplication>()
+        val repository = app.repository
+        val project = ProjectRecord(id = UUID.randomUUID().toString(), name = "Cancellation regression")
+        val firstJob = JobRecord(projectId = project.id, kind = "export")
+        val secondJob = JobRecord(projectId = project.id, kind = "export")
+        val first = OneTimeWorkRequestBuilder<MediaExportWorker>()
+            .setInitialDelay(1, TimeUnit.HOURS)
+            .addTag(firstJob.id)
+            .build()
+        val second = OneTimeWorkRequestBuilder<MediaExportWorker>().addTag(secondJob.id).build()
+        val manager = WorkManager.getInstance(app)
+        repository.saveProject(project)
+        repository.saveJob(firstJob)
+        repository.saveJob(secondJob)
+        try {
+            manager.beginWith(first).then(second).enqueue().result.get()
+            MediaExportWorker.cancel(app, firstJob.id)
+            assertEquals("cancelled", repository.getJob(firstJob.id)?.status)
+            assertEquals("queued", repository.getJob(secondJob.id)?.status)
+            assertEquals(WorkInfo.State.BLOCKED, manager.getWorkInfoById(second.id).get()?.state)
+        } finally {
+            manager.cancelWorkById(first.id).result.get()
+            repository.deleteProject(project.id)
+        }
+    }
+
     @Test
     fun failedClipDoesNotBlockLaterClipsAndBatchDropsDuplicates() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<HookyApplication>()
