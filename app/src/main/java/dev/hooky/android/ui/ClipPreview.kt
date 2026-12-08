@@ -139,6 +139,8 @@ internal fun ClipPreview(
         failed = false
         scrubPositionMs = null
         positionMs = 0L
+        // Reset the caption clock when a trim changes the source start time.
+        player.stop()
         player.setMediaItem(mediaItem)
         player.prepare()
         activeRange = selectedRange

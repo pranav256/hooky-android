@@ -65,9 +65,9 @@ private class CaptionOverlay(
 
     private fun drawCaption(cue: ExportCaptionCue) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = captionColor(style)
-            textSize = captionSize(style)
-            typeface = if (style == "clean" || style == "minimal") Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+            color = captionColor(this@CaptionOverlay.style)
+            textSize = captionSize(this@CaptionOverlay.style)
+            typeface = if (this@CaptionOverlay.style == "clean" || this@CaptionOverlay.style == "minimal") Typeface.DEFAULT else Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
             setShadowLayer(10f, 0f, 4f, Color.BLACK)
         }

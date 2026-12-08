@@ -44,6 +44,7 @@ internal fun ClipEditor(
     onUpdate: (HookSuggestion) -> Unit,
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
     onSave: ((ProjectRecord, HookSuggestion) -> Unit)? = null,
+    onDraftExport: ((ProjectRecord, HookSuggestion) -> Unit)? = null,
 ) {
     var title by remember(project.id, hook.id) { mutableStateOf(hook.title) }
     var start by remember(project.id, hook.id) { mutableStateOf(formatClipTime(hook.startMs)) }
@@ -51,7 +52,7 @@ internal fun ClipEditor(
     var cropX by remember(project.id, hook.id) { mutableFloatStateOf(hook.cropX) }
     var cropY by remember(project.id, hook.id) { mutableFloatStateOf(hook.cropY) }
     var framing by remember(project.id, hook.id) { mutableStateOf(if (project.framing == "fit") "fit" else "center") }
-    var captionStyle by remember(project.id, hook.id) { mutableStateOf(if (project.captionStyle == "none") "none" else "default") }
+    var captionStyle by remember(project.id, hook.id) { mutableStateOf(project.captionStyle) }
     var captions by remember(project.id, hook.id) {
         mutableStateOf(hook.captions.mapIndexed { index, cue ->
             CaptionDraft(index.toLong(), formatClipTime(cue.startMs), formatClipTime(cue.endMs), cue.text)
@@ -96,8 +97,8 @@ internal fun ClipEditor(
             editError = "Clip editing is unavailable in this build."
             return null
         }
-        if (title.isBlank() || title.length > 1_000) {
-            editError = "Keep the hook title non-empty and under 1,000 characters."
+        if (title.isBlank() || title.length > 100) {
+            editError = "Keep the hook title non-empty and at most 100 characters."
             return null
         }
         if (clipTimingError != null) {
@@ -124,7 +125,7 @@ internal fun ClipEditor(
             endMs = parsedEnd!!,
             cropX = cropX,
             cropY = cropY,
-            captions = cues,
+            captions = captionsInRange(cues, parsedStart, parsedEnd),
         )
         val updatedProject = project.copy(framing = framing, cropX = cropX, cropY = cropY, captionStyle = captionStyle)
         val validation = bridge.validateClip(updatedHook, project.durationMs)
@@ -155,7 +156,7 @@ internal fun ClipEditor(
                 label = { Text("Hook title") },
                 singleLine = true,
                 enabled = canEdit,
-                isError = title.isBlank() || title.length > 1_000,
+                isError = title.isBlank() || title.length > 100,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -197,6 +198,8 @@ internal fun ClipEditor(
                 EditorChoice("Hide captions", captionStyle == "none", canEdit, Modifier.weight(1f)) { captionStyle = "none"; clearFeedback() }
             }
             Text("${captions.size} captions. Edit text and source timestamps below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Saving keeps captions inside this clip. Captions outside it are excluded, and overlapping captions are trimmed.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         itemsIndexed(captions, key = { _, cue -> cue.id }) { index, cue ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -244,6 +247,11 @@ internal fun ClipEditor(
             if (editError != null) Text(editError!!, color = MaterialTheme.colorScheme.error)
             if (exportError != null) Text(exportError, color = MaterialTheme.colorScheme.error)
             if (saveMessage != null) Text(saveMessage!!, color = MaterialTheme.colorScheme.primary)
+            if (onDraftExport != null) {
+                OutlinedButton(onClick = {
+                    commitFields()?.let { (updatedProject, updatedHook) -> onDraftExport(updatedProject, updatedHook) }
+                }, enabled = canEdit, modifier = Modifier.fillMaxWidth()) { Text("10-second preview") }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = {
                     commitFields()?.let { (updatedProject, updatedHook) ->
