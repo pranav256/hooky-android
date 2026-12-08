@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.provider.OpenableColumns
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.storage.AnalysisSettings
@@ -484,7 +485,9 @@ class GeminiHookyAnalyzer(
             throw error
         } catch (error: IOException) {
             if (cancellation.get()) throw CancellationException("Video analysis was cancelled.", error)
-            throw IOException("Could not complete the Gemini request. Check your connection and try again.", error)
+            val causeType = error.cause?.javaClass?.simpleName ?: error.javaClass.simpleName
+            Log.e("HookyGemini", "Request failed ($causeType).")
+            throw IOException("Could not complete the Gemini request ($causeType). Check your connection and try again.", error)
         } finally {
             activeConnection.compareAndSet(connection, null)
             connection.disconnect()
