@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+.idea/
+.serena/
+**/build/
+**/target/
+local.properties
+*.iml
+.env
+.env.*
+*.jks
+*.keystore
+keystore.properties
+*.apk
+*.aab
+captures/

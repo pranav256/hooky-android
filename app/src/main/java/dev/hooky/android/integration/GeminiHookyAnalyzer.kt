@@ -362,6 +362,7 @@ class GeminiHookyAnalyzer(
         cancellation: AtomicBoolean,
     ): GeminiFile {
         var file = initialFile
+        val expectedName = initialFile.name
         val deadline = System.nanoTime() + PROCESSING_TIMEOUT_MS * 1_000_000L
         while (true) {
             ensureActive(cancellation)
@@ -373,7 +374,6 @@ class GeminiHookyAnalyzer(
                 throw IOException("Gemini video processing took too long. You can retry analysis.")
             }
             cancellableDelay(PROCESSING_POLL_INTERVAL_MS, cancellation)
-            val fileName = file.name.removePrefix("files/")
             val response = request(
                 url = URL("$API_ORIGIN/v1beta/${encodePathSegment(file.name)}"),
                 method = "GET",
@@ -382,10 +382,11 @@ class GeminiHookyAnalyzer(
                 cancellation = cancellation,
             )
             if (response.status !in 200..299) throw statusError(response.status)
-            file = parseGeminiFile(response.body)
-            if (file.name != fileName && file.name != "files/$fileName") {
+            val updatedFile = parseGeminiFile(response.body)
+            if (updatedFile.name != expectedName) {
                 throw IOException("Gemini returned an invalid video file reference.")
             }
+            file = updatedFile
         }
     }
 
@@ -517,7 +518,7 @@ class GeminiHookyAnalyzer(
 
     private fun validateFileReference(file: GeminiFile) {
         if (!file.name.startsWith("files/") || file.name.removePrefix("files/").isBlank() ||
-            file.name.any { !(it.isLetterOrDigit() || it in "/_-" ) }
+            file.name.any { !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "/_-") }
         ) throw IOException("Gemini returned an invalid video file reference.")
         val parsed = runCatching { URL(file.uri) }.getOrNull()
         if (parsed?.protocol != "https" || parsed.host != API_HOST || parsed.userInfo != null || parsed.port != -1) {
