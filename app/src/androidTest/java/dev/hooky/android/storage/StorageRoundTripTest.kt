@@ -1,6 +1,7 @@
 package dev.hooky.android.storage
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,11 +23,17 @@ class StorageRoundTripTest {
     private lateinit var database: HookyDatabase
     private lateinit var context: Context
     private lateinit var databaseName: String
+    private lateinit var secretContext: Context
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         databaseName = "hooky-test-${UUID.randomUUID()}.db"
+        secretContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int) =
+                context.getSharedPreferences("$databaseName.$name", mode)
+        }
         database = HookyDatabase.databaseBuilder(context, databaseName).build()
     }
 
@@ -34,7 +41,7 @@ class StorageRoundTripTest {
     fun tearDown() {
         database.close()
         context.deleteDatabase(databaseName)
-        ApiKeyStore(context).clear()
+        ApiKeyStore(secretContext).clear()
     }
 
     @Test
@@ -57,6 +64,7 @@ class StorageRoundTripTest {
             captionStyle = "ember",
             hooksJson = "[{\"text\":\"A better morning\"}]",
             captionEditsJson = "[{\"startMs\":0,\"text\":\"Good morning\"}]",
+            sourceCaptionsJson = "[{\"startMs\":100,\"endMs\":1200,\"text\":\"Saved subtitle\"}]",
         )
         val job = JobRecord(
             id = "job-1",
@@ -77,6 +85,7 @@ class StorageRoundTripTest {
         val updated = project.copy(name = "Edited clip", hooksJson = "[]")
         database.projectDao().upsert(updated)
         assertEquals(updated, database.projectDao().get(project.id))
+        assertEquals("Editing a project must preserve its export jobs", job, database.jobDao().get(job.id))
     }
 
     @Test
@@ -92,6 +101,7 @@ class StorageRoundTripTest {
             sourceHeight = 2160,
             sourceSizeBytes = 7_000_000_000L,
             topic = "customer interviews",
+            sourceCaptionsJson = "[{\"startMs\":0,\"endMs\":3000,\"text\":\"Original subtitle\"}]",
         )
         database.projectDao().upsert(project)
         database.close()
@@ -134,6 +144,7 @@ class StorageRoundTripTest {
         assertEquals(0, migrated?.sourceWidth)
         assertEquals(0, migrated?.sourceHeight)
         assertNull(migrated?.sourceSizeBytes)
+        assertEquals("[]", migrated?.sourceCaptionsJson)
     }
 
     @Test
@@ -226,11 +237,11 @@ class StorageRoundTripTest {
 
     @Test
     fun apiKeyIsEncryptedAndCanBeReplacedAndCleared() {
-        val store = ApiKeyStore(context)
+        val store = ApiKeyStore(secretContext)
         store.clear()
         store.set("secret-key-1")
         assertEquals("secret-key-1", store.get())
-        val storedValues = context.getSharedPreferences("hooky_secrets", Context.MODE_PRIVATE)
+        val storedValues = secretContext.getSharedPreferences("hooky_secrets", Context.MODE_PRIVATE)
             .all.values.joinToString()
         assertFalse(storedValues.contains("secret-key-1"))
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

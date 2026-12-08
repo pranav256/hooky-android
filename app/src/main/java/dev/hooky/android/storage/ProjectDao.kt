@@ -1,8 +1,7 @@
 package dev.hooky.android.storage
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
+import androidx.room.Upsert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
@@ -14,7 +13,7 @@ interface ProjectDao {
     @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
     suspend fun get(id: String): ProjectRecord?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsert(project: ProjectRecord)
 
     @Query("DELETE FROM projects WHERE id = :id")

@@ -24,5 +24,6 @@ data class ProjectRecord(
     val captionStyle: String = "default",
     val hooksJson: String = "[]",
     val captionEditsJson: String = "[]",
+    @ColumnInfo(defaultValue = "'[]'") val sourceCaptionsJson: String = "[]",
     val updatedAt: Long = System.currentTimeMillis(),
 )

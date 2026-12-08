@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ProjectRecord::class, JobRecord::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class HookyDatabase : RoomDatabase() {
@@ -22,7 +22,7 @@ abstract class HookyDatabase : RoomDatabase() {
 
         internal fun databaseBuilder(context: Context, name: String) =
             Room.databaseBuilder(context.applicationContext, HookyDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
         fun getInstance(context: Context): HookyDatabase =
             instance ?: synchronized(this) {
@@ -35,6 +35,12 @@ abstract class HookyDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE projects ADD COLUMN sourceWidth INTEGER NOT NULL DEFAULT 0")
                 database.execSQL("ALTER TABLE projects ADD COLUMN sourceHeight INTEGER NOT NULL DEFAULT 0")
                 database.execSQL("ALTER TABLE projects ADD COLUMN sourceSizeBytes INTEGER")
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE projects ADD COLUMN sourceCaptionsJson TEXT NOT NULL DEFAULT '[]'")
             }
         }
 
