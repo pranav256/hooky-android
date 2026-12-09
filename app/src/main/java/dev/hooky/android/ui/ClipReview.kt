@@ -1,6 +1,8 @@
 package dev.hooky.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,34 +10,41 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.storage.ProjectRecord
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 @Composable
@@ -47,7 +56,7 @@ internal fun ClipReview(
     error: String?,
     busy: Boolean,
     onChoose: (String) -> Unit,
-    onEdit: () -> Unit,
+    onEditHook: (String) -> Unit,
     onReanalyze: () -> Unit,
     onCreateClip: () -> Unit,
     onDeleteClip: (String) -> Unit,
@@ -58,6 +67,9 @@ internal fun ClipReview(
     var batchSelection by rememberSaveable(project.id) { mutableStateOf(emptyList<String>()) }
     var creatingClip by rememberSaveable(project.id) { mutableStateOf(false) }
     var deletingId by rememberSaveable(project.id) { mutableStateOf<String?>(null) }
+    var showPreview by remember(project.id) { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val selectedHook = hooks.firstOrNull { it.id == selectedId }
     val batchHooks = hooks.filter { it.id in batchSelection }
     val allSelected = hooks.isNotEmpty() && batchHooks.size == hooks.size
@@ -65,228 +77,215 @@ internal fun ClipReview(
         runCatching { JSONArray(project.sourceCaptionsJson).length() }.getOrDefault(0)
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Text("Review clips", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                "Choose a clip to preview and edit. Check clips to include them in a batch export.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    LaunchedEffect(showPreview, selectedHook?.id) {
+        if (showPreview && selectedHook != null) {
+            listState.animateScrollToItem(4 + hooks.indexOf(selectedHook))
+            showPreview = false
         }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(source.title, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Source duration: ${formatClipTime(source.durationMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (busy) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text("Updating your project…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 660.dp
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().padding(horizontal = if (wide) 28.dp else 16.dp),
+            contentPadding = PaddingValues(top = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "source") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("LOCAL VIDEO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(source.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${formatClipTime(source.durationMs)} · ${source.width} × ${source.height}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (sourceCaptionCount > 0) "$sourceCaptionCount source captions" else "No source subtitles imported",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = onImportCaptions, enabled = !busy) { Text("Import subtitles") }
+                    }
+                    HorizontalDivider()
                 }
             }
-        }
-        if (error != null) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(error, color = MaterialTheme.colorScheme.error)
-                        Text(
-                            "Your clips remain available. You can keep editing or try analysis again.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        OutlinedButton(onClick = onReanalyze, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                            Text("Retry analysis")
+            if (busy) {
+                item(key = "progress") {
+                    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text("Updating your project…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (error != null) {
+                item(key = "error") {
+                    Column(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Text("Your clips are saved. Keep editing or retry analysis.", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = onReanalyze, enabled = !busy) { Text("Retry analysis") }
+                    }
+                }
+            }
+            item(key = "clips-heading") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Clips · ${hooks.size}", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { creatingClip = true }, enabled = !busy) { Text("Create clip") }
+                    }
+                    Text("Preview a cut or check it for export.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (hooks.isEmpty()) {
+                item(key = "empty") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Make your first cut", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Find hooks with Gemini, or create a clip and set its timing yourself.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (error == null) Button(onClick = onReanalyze, enabled = !busy) { Text("Find hooks") }
+                    }
+                }
+            } else {
+                item(key = "batch-export") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${batchHooks.size} of ${hooks.size} checked", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { batchSelection = if (allSelected) emptyList() else hooks.map { it.id } }, enabled = !busy) {
+                                Text(if (allSelected) "Uncheck all" else "Check all")
+                            }
+                            if (wide) ReviewExportButton(batchHooks, busy, onBatchExport)
+                        }
+                        if (!wide) ReviewExportButton(batchHooks, busy, onBatchExport, Modifier.fillMaxWidth())
+                    }
+                }
+                itemsIndexed(hooks, key = { _, hook -> hook.id }) { index, hook ->
+                    ReviewClipRow(
+                        hook = hook,
+                        number = index + 1,
+                        wide = wide,
+                        active = selectedHook?.id == hook.id,
+                        inBatch = hook.id in batchSelection,
+                        busy = busy,
+                        onPreview = { onChoose(hook.id); showPreview = true },
+                        onEdit = { onEditHook(hook.id) },
+                        onBatchChange = { checked ->
+                            batchSelection = if (checked) (batchSelection + hook.id).distinct() else batchSelection - hook.id
+                        },
+                        onDelete = { deletingId = hook.id },
+                    )
+                }
+                if (selectedHook != null) {
+                    item(key = "preview") {
+                        Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HorizontalDivider()
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Selected preview", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("Back to clips") }
+                            }
+                            if (wide) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+                                    ClipPreview(source, selectedHook, project.framing, project.captionStyle, Modifier.width(360.dp).height(340.dp))
+                                    ReviewPreviewDetails(selectedHook, busy, { onEditHook(selectedHook.id) }, { onDraftExport(selectedHook) }, Modifier.weight(1f))
+                                }
+                            } else {
+                                ClipPreview(source, selectedHook, project.framing, project.captionStyle, Modifier.fillMaxWidth().height(300.dp))
+                                ReviewPreviewDetails(selectedHook, busy, { onEditHook(selectedHook.id) }, { onDraftExport(selectedHook) })
+                            }
                         }
                     }
                 }
-            }
-        }
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Subtitles", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (sourceCaptionCount > 0) "$sourceCaptionCount source captions imported" else "Import subtitles to caption clips from the original video.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedButton(onClick = onImportCaptions, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import subtitles")
-                    }
-                }
-            }
-        }
-        if (selectedHook != null) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Previewing: ${selectedHook.title}", fontWeight = FontWeight.SemiBold)
-                    ClipPreview(source, selectedHook, project.framing, project.captionStyle, Modifier.fillMaxWidth().height(360.dp))
-                    Text(
-                        "${formatClipTime(selectedHook.startMs)} – ${formatClipTime(selectedHook.endMs)} in the source video",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Button(onClick = onEdit, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text("Edit this clip")
-                    }
-                    OutlinedButton(onClick = { onDraftExport(selectedHook) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text("Render 10-second draft")
-                    }
-                }
-            }
-        }
-        item {
-            OutlinedButton(onClick = { creatingClip = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                Text("Create a clip")
-            }
-        }
-        if (hooks.isEmpty()) {
-            item {
-                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("No clips yet", fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Find hooks with Gemini, or create a clip and set its timing yourself.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (error == null) {
-                item {
-                    Button(onClick = onReanalyze, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Find hooks") }
-                }
-            }
-        } else {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${batchHooks.size} of ${hooks.size} selected for export",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = { batchSelection = if (allSelected) emptyList() else hooks.map { it.id } },
-                            enabled = !busy,
-                        ) { Text(if (allSelected) "Select none" else "Select all") }
-                    }
-                    Button(
-                        onClick = { onBatchExport(batchHooks) },
-                        enabled = !busy && batchHooks.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(when (batchHooks.size) {
-                            0 -> "Export selected clips"
-                            1 -> "Export 1 selected clip"
-                            else -> "Export ${batchHooks.size} selected clips"
-                        })
-                    }
-                }
-            }
-            items(hooks, key = { it.id }) { hook ->
-                ReviewClipCard(
-                    hook = hook,
-                    active = selectedHook?.id == hook.id,
-                    inBatch = hook.id in batchSelection,
-                    busy = busy,
-                    onChoose = { onChoose(hook.id) },
-                    onBatchChange = { checked ->
-                        batchSelection = if (checked) (batchSelection + hook.id).distinct() else batchSelection - hook.id
-                    },
-                    onDelete = { deletingId = hook.id },
-                )
-            }
-            if (error == null) {
-                item {
-                    TextButton(onClick = onReanalyze, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text("Analyze again")
-                    }
-                }
+                if (error == null) item(key = "reanalyze") { TextButton(onClick = onReanalyze, enabled = !busy) { Text("Analyze again") } }
             }
         }
     }
 
     if (creatingClip) {
-        AlertDialog(
-            onDismissRequest = { creatingClip = false },
-            title = { Text("Create a clip?") },
+        AlertDialog(onDismissRequest = { creatingClip = false }, title = { Text("Create a clip?") },
             text = { Text("Add a clip from this video, then adjust its timing, framing, and captions in the editor.") },
-            confirmButton = {
-                TextButton(onClick = { creatingClip = false; onCreateClip() }, enabled = !busy) { Text("Create clip") }
-            },
-            dismissButton = { TextButton(onClick = { creatingClip = false }) { Text("Cancel") } },
-        )
+            confirmButton = { TextButton(onClick = { creatingClip = false; onCreateClip() }, enabled = !busy) { Text("Create clip") } },
+            dismissButton = { TextButton(onClick = { creatingClip = false }) { Text("Cancel") } })
     }
     hooks.firstOrNull { it.id == deletingId }?.let { hook ->
-        AlertDialog(
-            onDismissRequest = { deletingId = null },
-            title = { Text("Delete clip?") },
+        AlertDialog(onDismissRequest = { deletingId = null }, title = { Text("Delete clip?") },
             text = { Text("Remove “${hook.title}” from this project? The source video and exported files are kept.") },
-            confirmButton = {
-                TextButton(onClick = { deletingId = null; onDeleteClip(hook.id) }, enabled = !busy) { Text("Delete clip") }
-            },
-            dismissButton = { TextButton(onClick = { deletingId = null }) { Text("Cancel") } },
-        )
+            confirmButton = { TextButton(onClick = { deletingId = null; onDeleteClip(hook.id) }, enabled = !busy) { Text("Delete clip") } },
+            dismissButton = { TextButton(onClick = { deletingId = null }) { Text("Cancel") } })
     }
 }
 
 @Composable
-private fun ReviewClipCard(
+private fun ReviewExportButton(hooks: List<HookSuggestion>, busy: Boolean, onExport: (List<HookSuggestion>) -> Unit, modifier: Modifier = Modifier) {
+    Button(onClick = { onExport(hooks) }, enabled = !busy && hooks.isNotEmpty(), modifier = modifier) {
+        Text(when (hooks.size) { 0 -> "Export checked clips"; 1 -> "Export 1 clip"; else -> "Export ${hooks.size} clips" })
+    }
+}
+
+@Composable
+private fun ReviewClipRow(
     hook: HookSuggestion,
+    number: Int,
+    wide: Boolean,
     active: Boolean,
     inBatch: Boolean,
     busy: Boolean,
-    onChoose: () -> Unit,
+    onPreview: () -> Unit,
+    onEdit: () -> Unit,
     onBatchChange: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = if (active) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(14.dp),
-    ) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(hook.title, fontWeight = FontWeight.SemiBold)
-            if (active) Text("Previewing", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-            Text(
-                "${formatClipTime(hook.startMs)} – ${formatClipTime(hook.endMs)}",
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (hook.reason.isNotBlank()) {
-                Text(hook.reason, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-            Text(
-                "${hook.captions.size} captions · ${formatClipTime(hook.endMs - hook.startMs)} clip",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = inBatch,
-                    onCheckedChange = onBatchChange,
-                    enabled = !busy,
-                    modifier = Modifier.semantics { contentDescription = "Include ${hook.title} in batch export" },
-                )
-                Text("Include in batch export", style = MaterialTheme.typography.bodySmall)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onChoose, enabled = !busy && !active, modifier = Modifier.weight(1f)) {
-                    Text(if (active) "Previewing" else "Preview clip")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("CUT ${number.toString().padStart(2, '0')}", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (active) Text("Preview selected", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = inBatch, onCheckedChange = onBatchChange, enabled = !busy,
+                        modifier = Modifier.semantics { contentDescription = "Export ${hook.title}" })
+                    Text("Export", style = MaterialTheme.typography.labelMedium)
                 }
-                TextButton(onClick = onDelete, enabled = !busy) { Text("Delete") }
+            }
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                ReviewClipTiming(hook, Modifier.width(172.dp))
+                ReviewClipCopy(hook, Modifier.weight(1f))
+            } else {
+                ReviewClipTiming(hook)
+                ReviewClipCopy(hook)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onPreview, enabled = !busy, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Preview") }
+                TextButton(onClick = onEdit, enabled = !busy) { Text("Edit") }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) { TextButton(onClick = onDelete, enabled = !busy) { Text("Delete", color = MaterialTheme.colorScheme.onSurfaceVariant) } }
             }
         }
+    }
+}
+
+@Composable
+private fun ReviewClipTiming(hook: HookSuggestion, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text("${formatClipTime(hook.startMs)} → ${formatClipTime(hook.endMs)}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        Text("${formatClipTime(hook.endMs - hook.startMs)} long · ${hook.captions.size} captions", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ReviewClipCopy(hook: HookSuggestion, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(hook.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        if (hook.reason.isNotBlank()) Text(hook.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ReviewPreviewDetails(hook: HookSuggestion, busy: Boolean, onEdit: () -> Unit, onDraftExport: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(hook.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        ReviewClipTiming(hook)
+        Text("Preview uses your local video and saved clip settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onEdit, enabled = !busy) { Text("Edit this clip") }
+        TextButton(onClick = onDraftExport, enabled = !busy) { Text("Render 10-second draft") }
     }
 }

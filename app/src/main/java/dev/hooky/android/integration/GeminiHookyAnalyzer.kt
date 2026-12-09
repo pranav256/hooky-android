@@ -295,6 +295,7 @@ internal object GeminiCaptionRequest {
             "Use integer milliseconds on the original source timeline: startMs must equal an imported cue startMs and endMs an imported cue endMs, " +
             "with 0 <= startMs < endMs <= sourceDurationMs. Never estimate or shift timestamps. " +
             "Rolling captions may repeat earlier lines; repeated text does not indicate a new spoken event. " +
+                "Each hook may contain at most 200 source cues. " +
             "Ground each concise title and reason only in the captions overlapping that hook. " +
             "Do not invent spoken words, speakers, visual actions, framing, expressions, or other claims absent from those captions. " +
             "Return unique ids and ranges with a short title and reason. Do not return captions or crop coordinates; " +
@@ -377,9 +378,7 @@ internal object GeminiCaptionRequest {
             if (!seenIds.add(id) || !seenRanges.add(startMs to endMs)) {
                 throw IOException("Gemini returned duplicate hooks. Try again.")
             }
-            val captionCues = sourceCaptions.filter { it.startMs < endMs && it.endMs > startMs }.map { cue ->
-                CaptionCueUi(maxOf(startMs, cue.startMs), minOf(endMs, cue.endMs), cue.text)
-            }
+            val captionCues = dev.hooky.android.ui.captionsInRange(sourceCaptions, startMs, endMs)
             if (captionCues.isEmpty() || captionCues.size > MAX_HOOK_CAPTIONS) {
                 throw IOException("Gemini returned an unsupported caption range. Try a shorter moment.")
             }
