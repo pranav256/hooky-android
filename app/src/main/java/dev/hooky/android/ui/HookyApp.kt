@@ -160,7 +160,10 @@ fun HookyApp(
 
         LaunchedEffect(selectedProjectId) {
             val id = selectedProjectId ?: return@LaunchedEffect
-            if (selectedProject == null) repository.getProject(id)?.let(::openProject)
+            if (selectedProject == null) {
+                val restored = repository.getProject(id)
+                if (restored != null && selectedProject == null && selectedProjectId == id) openProject(restored)
+            }
         }
 
         fun persistTopic(topic: String) {
