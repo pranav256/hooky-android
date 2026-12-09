@@ -79,7 +79,7 @@ internal fun ClipReview(
 
     LaunchedEffect(showPreview, selectedHook?.id) {
         if (showPreview && selectedHook != null) {
-            listState.animateScrollToItem(4 + hooks.indexOf(selectedHook))
+            listState.animateScrollToItem(3 + hooks.size + (if (busy) 1 else 0) + (if (error != null) 1 else 0))
             showPreview = false
         }
     }
@@ -284,6 +284,18 @@ private fun ReviewPreviewDetails(hook: HookSuggestion, busy: Boolean, onEdit: ()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(hook.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         ReviewClipTiming(hook)
+        if (hook.captions.isNotEmpty()) {
+            HorizontalDivider()
+            Text("Source caption evidence", style = MaterialTheme.typography.labelMedium)
+            hook.captions.distinctBy { it.text }.take(4).forEach { cue ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(formatClipTime(cue.startMs), fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(cue.text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+            }
+        }
         Text("Preview uses your local video and saved clip settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = onEdit, enabled = !busy) { Text("Edit this clip") }
         TextButton(onClick = onDraftExport, enabled = !busy) { Text("Render 10-second draft") }

@@ -8,19 +8,16 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -41,7 +38,6 @@ import dev.hooky.android.storage.ApiKeyStore
 import dev.hooky.android.storage.HookyRepository
 import dev.hooky.android.storage.JobRecord
 import dev.hooky.android.storage.ProjectRecord
-import dev.hooky.android.storage.UploadCheckpointStore
 import dev.hooky.android.source.SubtitleParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,7 +89,6 @@ fun HookyApp(
     HookyTheme {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
-        val checkpointStore = remember { UploadCheckpointStore(context) }
         val projects by repository.observeProjects().collectAsState(initial = emptyList())
         var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
         var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
@@ -212,7 +207,6 @@ fun HookyApp(
                         selectedProject = project
                         selectedProjectId = project.id
                         repository.saveProject(project)
-                        checkpointStore.clear(imported.id)
                     }
                     .onFailure { importError = it.message ?: "Could not import that video." }
                 importing = false
@@ -672,6 +666,10 @@ private fun AnalyzeFlow(
                 Text(source.title, fontWeight = FontWeight.SemiBold)
                 Text("${formatClipTime(source.durationMs)} · ${source.width} × ${source.height} · Local video",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (source.durationMs < 15_000L) Text(
+                    "Subtitle analysis needs at least a 15-second source. You can still set a clip's timing yourself.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         item {
@@ -701,11 +699,11 @@ private fun AnalyzeFlow(
                     placeholder = { Text("Funny moments, a strong opinion, a useful explanation…") },
                     modifier = Modifier.fillMaxWidth(), minLines = 2,
                 )
-                Text("Only subtitle text and timecodes are sent to Gemini. Video and audio stay on your device.",
+                Text("Gemini receives subtitle text, timecodes, video title and duration, plus your optional focus. Video and audio stay on this device.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(
                     onClick = { onAnalyze(project.topic) },
-                    enabled = !busy && analyzerAvailable && captionsReady,
+                    enabled = !busy && analyzerAvailable && captionsReady && project.durationMs >= 15_000L,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) { Text(if (analyzing) "Finding moments…" else if (analysisError != null) "Try analysis again" else "Find moments from subtitles") }
                 if (!analyzerAvailable) Text("Analysis is unavailable in this build. You can still create a clip manually.", color = MaterialTheme.colorScheme.error)
@@ -835,7 +833,7 @@ private fun SettingsScreen() {
                 Text(if (saved) "Saved securely" else "Save Gemini key")
             }
             if (keyError != null) Text(keyError!!, color = MaterialTheme.colorScheme.error)
-            Text("Analysis sends imported subtitle text and timecodes to Gemini. Your video and audio stay on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Gemini receives imported subtitle text, timecodes, video title and duration, and your optional focus. Video and audio stay on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
         item {
             OutlinedTextField(model, { model = it; modelSaved = false; modelError = null },
@@ -902,14 +900,6 @@ private fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching 
         )
     }
 }.getOrDefault(emptyList())
-
-private fun formatDuration(durationMs: Long): String {
-    val seconds = (durationMs.coerceAtLeast(0) / 1000)
-    return "%d:%02d".format(seconds / 60, seconds % 60)
-}
-
-private fun formatDuration(durationMs: Float): String = formatDuration(durationMs.toLong())
-private fun formatBytes(bytes: Long): String = if (bytes < 1_000_000) "${bytes / 1_000} KB" else "${bytes / 1_000_000} MB"
 
 private fun encodeCues(cues: List<CaptionCueUi>): String = JSONArray().apply {
     cues.forEach { cue -> put(JSONObject().apply {
