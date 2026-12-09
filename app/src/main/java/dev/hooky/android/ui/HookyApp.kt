@@ -124,7 +124,7 @@ fun HookyApp(
         var pendingExport by remember { mutableStateOf<Pair<ProjectRecord, List<MediaExportSpec>>?>(null) }
         var exportQueueing by remember { mutableStateOf(false) }
         var captionNotice by remember { mutableStateOf<String?>(null) }
-        var captionImportProjectId by remember { mutableStateOf<String?>(null) }
+        var captionImportProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var reanalysisTopic by remember { mutableStateOf<String?>(null) }
         var topicSaveJob by remember { mutableStateOf<Job?>(null) }
 
@@ -224,12 +224,15 @@ fun HookyApp(
             val projectId = captionImportProjectId
             captionImportProjectId = null
             if (uri == null || projectId == null) return@rememberLauncherForActivityResult
-            val project = selectedProject?.takeIf { it.id == projectId } ?: return@rememberLauncherForActivityResult
             scope.launch {
                 importing = true
                 importError = null
                 captionNotice = null
                 try {
+                    val project = selectedProject?.takeIf { it.id == projectId }
+                        ?: repository.getProject(projectId)
+                        ?: throw IllegalStateException("The project for these subtitles is no longer available.")
+                    if (selectedProject == null) openProject(project)
                     val cues = withContext(Dispatchers.IO) {
                         SubtitleParser.parse(SubtitleImporter.read(context, uri), project.durationMs)
                             .map { CaptionCueUi(it.startMs, it.endMs, it.text) }
