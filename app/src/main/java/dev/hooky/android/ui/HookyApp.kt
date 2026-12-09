@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,16 +22,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import dev.hooky.android.media.ExportCaptionCue
 import dev.hooky.android.media.MediaExportSpec
 import dev.hooky.android.media.MediaExportWorker
@@ -68,15 +67,8 @@ data class HookSuggestion(
 )
 
 data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
-enum class AnalyzeStage { UPLOADING, PROCESSING, ANALYZING, COMPLETE }
-data class AnalyzeProgress(val stage: AnalyzeStage, val completedBytes: Long = 0, val totalBytes: Long = 0)
-
-data class GeminiUploadCheckpoint(
-    val uploadUrl: String,
-    val acknowledgedBytes: Long,
-    val contentLength: Long,
-    val mimeType: String,
-)
+enum class AnalyzeStage { PREPARING, ANALYZING, COMPLETE }
+data class AnalyzeProgress(val stage: AnalyzeStage)
 
 fun interface HookyAnalyzer {
     suspend fun analyze(
@@ -84,14 +76,12 @@ fun interface HookyAnalyzer {
         apiKey: String,
         topic: String,
         sourceCaptions: List<CaptionCueUi>,
-        resumeCheckpoint: GeminiUploadCheckpoint?,
         cancellation: AtomicBoolean,
-        onCheckpoint: (GeminiUploadCheckpoint?) -> Unit,
         onProgress: (AnalyzeProgress) -> Unit,
     ): List<HookSuggestion>
 }
 
-private enum class Destination(val title: String) { WORK("Work"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
+private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
@@ -107,6 +97,7 @@ fun HookyApp(
         val projects by repository.observeProjects().collectAsState(initial = emptyList())
         var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
         var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
+        var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var selectedProject by remember { mutableStateOf<ProjectRecord?>(null) }
         var source by remember { mutableStateOf<ImportedSource?>(null) }
         var hooks by remember { mutableStateOf<List<HookSuggestion>>(emptyList()) }
@@ -134,6 +125,7 @@ fun HookyApp(
                 if (selected == null) list else listOf(selected) + list.filterNot { it.id == preferredId }
             }
             val updated = project.copy(hooksJson = encodeSuggestions(ordered))
+            selectedProjectId = updated.id
             selectedProject = updated
             scope.launch {
                 try { repository.saveProject(updated) }
@@ -148,6 +140,7 @@ fun HookyApp(
             analysisCancellation?.set(true)
             analysisJob?.cancel()
             analyzing = false
+            selectedProjectId = project.id
             selectedProject = project
             source = project.sourceUri?.let { uri ->
                 ImportedSource(
@@ -168,6 +161,11 @@ fun HookyApp(
             importError = null
             analysisError = null
             captionNotice = null
+        }
+
+        LaunchedEffect(selectedProjectId) {
+            val id = selectedProjectId ?: return@LaunchedEffect
+            if (selectedProject == null) repository.getProject(id)?.let(::openProject)
         }
 
         fun persistTopic(topic: String) {
@@ -212,6 +210,7 @@ fun HookyApp(
                             framing = "auto",
                         )
                         selectedProject = project
+                        selectedProjectId = project.id
                         repository.saveProject(project)
                         checkpointStore.clear(imported.id)
                     }
@@ -349,6 +348,7 @@ fun HookyApp(
             if (analyzing || importing || exportQueueing) return
             val current = source
             val bridge = analyzer
+            val sourceCues = selectedProject?.let { decodeCues(it.sourceCaptionsJson) }.orEmpty()
             val key = runCatching { ApiKeyStore(context).get().orEmpty() }
                 .getOrElse {
                     analysisError = "The saved provider key could not be read. Save it again in Settings."
@@ -356,6 +356,7 @@ fun HookyApp(
                 }
             when {
                 current == null -> analysisError = "Import a video first."
+                sourceCues.isEmpty() -> analysisError = "Import the video's SRT or VTT subtitles first, or create a clip manually."
                 key.isBlank() -> analysisError = "Add your provider API key in Settings before analyzing."
                 bridge == null -> analysisError = "Video analysis is unavailable in this build."
                 else -> {
@@ -371,54 +372,19 @@ fun HookyApp(
                         analyzing = true
                         analysisError = null
                         analysisWarning = null
-                        progress = AnalyzeProgress(AnalyzeStage.UPLOADING)
+                        progress = AnalyzeProgress(AnalyzeStage.PREPARING)
                         try {
-                            val saved = checkpointStore.read(
-                                current.id,
-                                current.localUri.toString(),
-                                current.sizeBytes,
-                                current.mimeType,
-                            )
-                            val resumeCheckpoint = decodeCheckpoint(saved, current)
-                            if (saved != null && resumeCheckpoint == null) checkpointStore.clear(current.id)
-                            val sourceCues = decodeCues(updatedProject.sourceCaptionsJson)
                             val values = bridge.analyze(
                                 current,
                                 key,
                                 topic.trim(),
                                 sourceCues,
-                                resumeCheckpoint,
                                 cancellation,
-                                { checkpoint ->
-                                    runCatching {
-                                        if (checkpoint == null) {
-                                            checkpointStore.clear(current.id)
-                                        } else {
-                                            val encoded = encodeCheckpoint(checkpoint)
-                                            if (decodeCheckpoint(encoded, current) == null) {
-                                                checkpointStore.clear(current.id)
-                                            } else {
-                                                checkpointStore.write(
-                                                    current.id,
-                                                    current.localUri.toString(),
-                                                    current.sizeBytes,
-                                                    current.mimeType,
-                                                    encoded,
-                                                )
-                                            }
-                                        }
-                                    }.onFailure {
-                                        scope.launch(Dispatchers.Main.immediate) {
-                                            analysisWarning = "Hooky could not save the upload resume point. A retry may need to upload the video again."
-                                        }
-                                    }
-                                },
                             ) { update ->
                                 scope.launch(Dispatchers.Main.immediate) { progress = update }
                             }
                             currentCoroutineContext().ensureActive()
-                            checkpointStore.clear(current.id)
-                            val analyzed = if (sourceCues.isEmpty()) values else values.map { hook ->
+                            val analyzed = values.map { hook ->
                                 hook.copy(captions = captionsInRange(sourceCues, hook.startMs, hook.endMs))
                             }
                             analyzed.forEach { hook ->
@@ -427,7 +393,8 @@ fun HookyApp(
                             hooks = analyzed
                             selectedId = analyzed.firstOrNull()?.id
                             workStage = if (values.isEmpty()) WorkStage.ANALYZE else WorkStage.REVIEW
-                            progress = AnalyzeProgress(AnalyzeStage.COMPLETE, 1, 1)
+                            progress = AnalyzeProgress(AnalyzeStage.COMPLETE)
+                            if (analyzed.isEmpty()) analysisWarning = "No matching moments found. Try a broader focus or create a clip manually."
                             persist(updatedProject, hooks, selectedId)
                         } catch (error: kotlinx.coroutines.CancellationException) {
                             throw error
@@ -477,8 +444,9 @@ fun HookyApp(
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
                     when (destination) {
                         Destination.WORK -> WorkScreen(
                             projects = projects,
@@ -563,15 +531,20 @@ fun HookyApp(
                         )
                         Destination.SETTINGS -> SettingsScreen()
                     }
+                    }
                 }
-                NavigationBar(Modifier.navigationBarsPadding(), containerColor = MaterialTheme.colorScheme.surface) {
-                    Destination.values().forEach { item ->
-                        NavigationBarItem(
-                            selected = destination == item,
-                            onClick = { destination = item },
-                            icon = { Text(item.title.take(1), fontWeight = FontWeight.Bold) },
-                            label = { Text(item.title) },
-                        )
+                HorizontalDivider()
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Destination.values().forEach { item ->
+                            TextButton(
+                                onClick = { destination = item },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = destination == item },
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = if (destination == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            ) { Text(item.title, fontWeight = if (destination == item) FontWeight.Bold else FontWeight.Normal) }
+                        }
                     }
                 }
             }
@@ -596,39 +569,48 @@ private fun WorkScreen(
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
 ) {
     if (source == null || project == null) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 34.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            contentPadding = PaddingValues(top = 32.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
             item {
-                Text("Make the moment stick.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("Find a hook, shape a vertical clip, and export it from your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("HOOKY / STUDIO", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(12.dp))
+                Text("Find your next cut.", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Text("Start with a local video. Find moments in its subtitles, then review and export your cuts.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("New project", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text("Choose a local video. Hooky keeps its Android file permission and reads it in small chunks.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onImport, enabled = !importing, modifier = Modifier.fillMaxWidth()) { Text(if (importing) "Checking video…" else "Import a video") }
-                        if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error)
-                    }
-                }
+                Button(onImport, enabled = !importing) { Text(if (importing) "Opening video…" else "Choose a video") }
+                Text("Your video stays on this device.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error)
             }
             if (projects.isNotEmpty()) {
-                item { Text("Continue a project", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-                items(projects.take(6), key = { it.id }) { ProjectRow(it, onOpenProject) }
+                item {
+                    HorizontalDivider()
+                    Text("Continue editing", style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = 20.dp))
+                }
+                items(projects, key = { it.id }) { ProjectRow(it, onOpenProject) }
             }
         }
         return
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(project.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onImport, enabled = !busy) { Text("New video") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(onImport, enabled = !busy) { Text("Change video") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             WorkStage.values().forEachIndexed { index, item ->
                 val active = stage == item
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.semantics { selected = active }, onClick = {
                     if (item == WorkStage.ANALYZE || hooks.isNotEmpty()) {
                         when {
                             item == WorkStage.ANALYZE -> onShowAnalyze()
@@ -642,13 +624,14 @@ private fun WorkScreen(
                 }
             }
         }
-        if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp))
+        HorizontalDivider()
+        if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         if (captionNotice != null) Text(captionNotice, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 20.dp))
         when (stage) {
             WorkStage.ANALYZE -> AnalyzeFlow(source, project, analysisError, analyzing, progress, analyzerAvailable,
                 analysisWarning, onAnalyze, onTopicChanged, onCancelAnalysis, busy, onCreateClip, onImportCaptions)
             WorkStage.REVIEW -> ClipReview(source, project, hooks, selectedId, analysisError ?: exportError, busy,
-                onSelectHook, onEditSelected, { onAnalyze(project.topic) }, onCreateClip, onDeleteClip,
+                onSelectHook, { id -> onSelectHook(id); onEditSelected() }, { onAnalyze(project.topic) }, onCreateClip, onDeleteClip,
                 onImportCaptions, onBatchExport, { clip -> onDraftExport(project, clip) })
             WorkStage.EDIT -> {
                 val selected = hooks.firstOrNull { it.id == selectedId }
@@ -672,68 +655,92 @@ private fun AnalyzeFlow(
     onAnalyze: (String) -> Unit, onTopicChanged: (String) -> Unit, onCancel: () -> Unit,
     busy: Boolean, onCreateClip: () -> Unit, onImportCaptions: () -> Unit,
 ) {
-    var topic by remember(project.id) { mutableStateOf(project.topic) }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val cues = remember(project.sourceCaptionsJson) { decodeCues(project.sourceCaptionsJson) }
+    val captionsReady = cues.isNotEmpty()
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        contentPadding = PaddingValues(top = 24.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
         item {
-            Text("Analyze this video", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(source.title, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Find the moments worth keeping.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Gemini reads your subtitles to suggest cuts. Watch each suggestion locally before exporting.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         }
-        item { VideoPreview(source.localUri, Modifier.fillMaxWidth().height(270.dp), endMs = source.durationMs) }
         item {
-            Text("${source.width}×${source.height} · ${source.mimeType} · ${formatDuration(source.durationMs)}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            OutlinedTextField(topic, { topic = it; onTopicChanged(it) }, label = { Text("What should Hooky look for?") },
-                supportingText = { Text("Optional. Add a topic, audience, or moment to guide the analysis.") }, modifier = Modifier.fillMaxWidth())
-        }
-        item {
-            Button({ onAnalyze(topic) }, enabled = !analyzing && analyzerAvailable, modifier = Modifier.fillMaxWidth()) {
-                Text(if (analyzing) "Analyzing…" else if (analysisError != null) "Retry analysis" else "Find hooks")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(source.title, fontWeight = FontWeight.SemiBold)
+                Text("${formatClipTime(source.durationMs)} · ${source.width} × ${source.height} · Local video",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!analyzerAvailable) Text("Video analysis is unavailable in this build.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            if (analysisError != null) Text(analysisError, color = MaterialTheme.colorScheme.error)
-            if (analysisWarning != null) Text(analysisWarning, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            if (analyzing) TextButton(onCancel) { Text("Cancel analysis") }
         }
-        if (analyzing && progress != null) item { ProgressCard(progress) }
         item {
-            OutlinedButton(onImportCaptions, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Import subtitles (.srt / .vtt)") }
-            TextButton(onCreateClip, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Create a clip manually") }
-            Text("Start editing with or without AI. Imported subtitle times follow the original video.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (captionsReady) "Subtitles ready" else "Add subtitles to begin", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (captionsReady) "${cues.size} timed captions · ${formatClipTime(cues.first().startMs)}–${formatClipTime(cues.maxOf { it.endMs })}"
+                        else "Choose an SRT or VTT file for this video. Its timecodes locate the moments in your source.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (captionsReady) TextButton(onImportCaptions, enabled = !busy) { Text("Replace subtitles") }
+                    else Button(onImportCaptions, enabled = !busy) { Text("Import subtitles") }
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("What makes a good cut?", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = project.topic, onValueChange = onTopicChanged, enabled = !busy,
+                    label = { Text("Focus (optional)") },
+                    placeholder = { Text("Funny moments, a strong opinion, a useful explanation…") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2,
+                )
+                Text("Only subtitle text and timecodes are sent to Gemini. Video and audio stay on your device.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(
+                    onClick = { onAnalyze(project.topic) },
+                    enabled = !busy && analyzerAvailable && captionsReady,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) { Text(if (analyzing) "Finding moments…" else if (analysisError != null) "Try analysis again" else "Find moments from subtitles") }
+                if (!analyzerAvailable) Text("Analysis is unavailable in this build. You can still create a clip manually.", color = MaterialTheme.colorScheme.error)
+                if (analysisError != null) Text(analysisError, color = MaterialTheme.colorScheme.error)
+                if (analysisWarning != null) Text(analysisWarning, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (analyzing) {
+                    ProgressCard(progress ?: AnalyzeProgress(AnalyzeStage.PREPARING))
+                    TextButton(onCancel) { Text("Cancel analysis") }
+                }
+            }
+        }
+        item {
+            HorizontalDivider()
+            TextButton(onCreateClip, enabled = !busy, modifier = Modifier.padding(top = 12.dp)) { Text("Set a clip's timing yourself") }
         }
     }
 }
 
 @Composable
 private fun ProgressCard(progress: AnalyzeProgress) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (progress.stage == AnalyzeStage.PROCESSING || progress.stage == AnalyzeStage.ANALYZING) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
-                }
-                Text(progress.stage.label(), fontWeight = FontWeight.SemiBold)
-            }
-            if (progress.totalBytes > 0) {
-                val fraction = (progress.completedBytes.toFloat() / progress.totalBytes).coerceIn(0f, 1f)
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                Text("${formatBytes(progress.completedBytes)} of ${formatBytes(progress.totalBytes)}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            } else if (progress.stage == AnalyzeStage.UPLOADING) LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Text(when (progress.stage) {
+            AnalyzeStage.PREPARING -> "Preparing timed subtitles…"
+            AnalyzeStage.ANALYZING -> "Finding moments in your subtitles…"
+            AnalyzeStage.COMPLETE -> "Suggestions ready for review"
+        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-private fun AnalyzeStage.label() = when (this) {
-    AnalyzeStage.UPLOADING -> "Uploading the source"
-    AnalyzeStage.PROCESSING -> "Preparing the video"
-    AnalyzeStage.ANALYZING -> "Finding strong moments"
-    AnalyzeStage.COMPLETE -> "Analysis complete"
 }
 
 @Composable
 private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord) -> Unit, onDelete: (ProjectRecord) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Projects", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Your drafts stay on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (projects.isEmpty()) item { EmptyState("No projects yet", "Import a video from Work to create your first draft.") }
+        if (projects.isEmpty()) item { EmptyState("No projects yet", "Choose a video in Studio to create your first draft.") }
         items(projects, key = { it.id }) { project -> ProjectRow(project, onOpen, onDelete) }
     }
 }
@@ -768,7 +775,7 @@ private fun ExportsScreen(
             if (notificationMessage != null) Text(notificationMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             if (error != null) { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClearError) { Text("Dismiss") } }
         }
-        if (jobs.isEmpty()) item { EmptyState("Nothing exported yet", "Open a project in Work, choose a hook, and export a clip.") }
+        if (jobs.isEmpty()) item { EmptyState("Nothing exported yet", "Open a project in Studio, review its moments, and export a clip.") }
         items(jobs, key = { it.second.id }) { (project, job) ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -828,12 +835,12 @@ private fun SettingsScreen() {
                 Text(if (saved) "Saved securely" else "Save Gemini key")
             }
             if (keyError != null) Text(keyError!!, color = MaterialTheme.colorScheme.error)
-            Text("Hooky sends the selected video to Gemini for analysis. The key is never included in the app.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("Analysis sends imported subtitle text and timecodes to Gemini. Your video and audio stay on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
         item {
             OutlinedTextField(model, { model = it; modelSaved = false; modelError = null },
                 label = { Text("Gemini model") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                supportingText = { Text("Choose a video-capable model available to your API key. You can change it if a model is busy.") })
+                supportingText = { Text("Choose a model available to your API key. You can change it if a model is busy.") })
             Row {
                 TextButton({ model = "gemini-3.8-flash"; modelSaved = false }) { Text("3.8 Flash") }
                 TextButton({ model = "gemini-3.7-flash"; modelSaved = false }) { Text("3.7 Flash") }
@@ -857,35 +864,6 @@ private fun FeatureUnavailableCard(title: String, state: String, action: String)
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(state, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(action, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun VideoPreview(uri: Uri, modifier: Modifier = Modifier, startMs: Long = 0L, endMs: Long = 0L, loopRange: Boolean = false) {
-    val context = LocalContext.current
-    val player = remember(uri) { ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(uri)); prepare(); playWhenReady = false } }
-    var playing by remember(player) { mutableStateOf(false) }
-    LaunchedEffect(player, startMs, endMs, loopRange) {
-        if (startMs > 0) player.seekTo(startMs)
-        while (true) {
-            if (loopRange && player.isPlaying && endMs > startMs && player.currentPosition >= endMs) player.seekTo(startMs)
-            playing = player.isPlaying
-            delay(150)
-        }
-    }
-    DisposableEffect(player) { onDispose { player.release() } }
-    Column(modifier) {
-        AndroidView(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black, RoundedCornerShape(20.dp)),
-            factory = { viewContext -> PlayerView(viewContext).also { it.player = player } }, update = { it.player = player })
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = {
-                if (loopRange && (player.currentPosition < startMs || player.currentPosition >= endMs)) player.seekTo(startMs)
-                if (player.isPlaying) player.pause() else player.play()
-                playing = player.isPlaying
-            }) { Text(if (playing) "Pause preview" else "Play preview") }
-            Spacer(Modifier.weight(1f))
-            Text(if (loopRange) "Selected range" else "Source preview", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
     }
 }
@@ -924,26 +902,6 @@ private fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching 
         )
     }
 }.getOrDefault(emptyList())
-
-private fun encodeCheckpoint(checkpoint: GeminiUploadCheckpoint): String = JSONObject().apply {
-    put("uploadUrl", checkpoint.uploadUrl)
-    put("acknowledgedBytes", checkpoint.acknowledgedBytes)
-    put("contentLength", checkpoint.contentLength)
-    put("mimeType", checkpoint.mimeType)
-}.toString()
-
-private fun decodeCheckpoint(json: String?, source: ImportedSource): GeminiUploadCheckpoint? {
-    if (json.isNullOrBlank()) return null
-    val value = runCatching { JSONObject(json) }.getOrNull() ?: return null
-    val uploadUrl = value.optString("uploadUrl")
-    val acknowledgedBytes = value.optLong("acknowledgedBytes", -1L)
-    val contentLength = value.optLong("contentLength", -1L)
-    val mimeType = value.optString("mimeType")
-    if (Uri.parse(uploadUrl).scheme != "https" || acknowledgedBytes !in 0..contentLength || contentLength <= 0) return null
-    if (mimeType.isBlank() || !mimeType.equals(source.mimeType, ignoreCase = true)) return null
-    if (source.sizeBytes != null && source.sizeBytes != contentLength) return null
-    return GeminiUploadCheckpoint(uploadUrl, acknowledgedBytes, contentLength, mimeType)
-}
 
 private fun formatDuration(durationMs: Long): String {
     val seconds = (durationMs.coerceAtLeast(0) / 1000)
