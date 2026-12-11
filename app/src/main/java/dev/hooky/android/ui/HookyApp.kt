@@ -42,9 +42,7 @@ import dev.hooky.android.source.SubtitleParser
 import dev.hooky.android.integration.MakeClipsWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -233,6 +231,12 @@ fun HookyApp(
                         selectedProject = project
                         selectedProjectId = project.id
                         repository.saveProject(project)
+                        if (!ApiKeyStore(context).get().isNullOrBlank()) {
+                            MakeClipsWorker.enqueue(context, repository, project)
+                            analyzing = true
+                        } else {
+                            analysisError = "Add your Gemini key in Settings, then tap Make clips."
+                        }
                     }
                     .onFailure { importError = it.message ?: "Could not import that video." }
                 importing = false
@@ -497,6 +501,15 @@ fun HookyApp(
                             studioJob = studioJob,
                             onImportLink = ::importLink,
                             onOpenExports = { destination = Destination.EXPORTS },
+                            onNewVideo = {
+                                selectedProject = null
+                                selectedProjectId = null
+                                source = null
+                                hooks = emptyList()
+                                selectedId = null
+                                workStage = WorkStage.ANALYZE
+                                analysisError = null
+                            },
                             hooks = hooks,
                             selectedId = selectedId,
                             stage = workStage,
@@ -615,7 +628,7 @@ private fun WorkScreen(
     onEditSelected: () -> Unit, onBackToReview: () -> Unit,
     domain: HookyDomain?, onUpdateHook: (HookSuggestion) -> Unit, onSaveProject: (ProjectRecord, List<HookSuggestion>) -> Unit,
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
-    studioJob: JobRecord?, onImportLink: (String) -> Unit, onOpenExports: () -> Unit,
+    studioJob: JobRecord?, onImportLink: (String) -> Unit, onOpenExports: () -> Unit, onNewVideo: () -> Unit,
 ) {
     if (source == null || project == null) {
         StudioWelcome(projects, importing || analyzing, importError ?: analysisError, studioJob, onImport, onImportLink, onOpenProject, onCancelAnalysis, onOpenExports)
@@ -628,7 +641,7 @@ private fun WorkScreen(
                 Text("STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onImport, enabled = !busy) { Text("Change video") }
+            TextButton(onNewVideo, enabled = !busy) { Text("New video") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             WorkStage.values().forEachIndexed { index, item ->
@@ -819,7 +832,13 @@ private fun ExportsScreen(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val request = remember(job.requestJson) { runCatching { JSONObject(job.requestJson ?: "{}") }.getOrNull() }
+                            val hook = remember(project.hooksJson, job.requestJson) { decodeSuggestions(project.hooksJson).firstOrNull {
+                                it.startMs == request?.optLong("startMs", -1) && it.endMs == request.optLong("endMs", -1)
+                            } }
+                            Text(hook?.title ?: project.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (job.kind == "export") Text("1080 × 1920 · MP4 · ${formatClipTime((request?.optLong("endMs") ?: 0) - (request?.optLong("startMs") ?: 0))}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                             Text(job.message ?: job.status.replaceFirstChar(Char::uppercase), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         }
                         Text("${(job.progress * 100).toInt()}%", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
@@ -840,7 +859,7 @@ private fun ExportsScreen(
                                     Button({ onPlay(output) }) { Text("Play") }
                                     OutlinedButton({ onShare(output) }) { Text("Share") }
                                 }
-                                Text("Saved to device", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                                if (job.kind == "export") Text("Saved to device", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
                             }
                         }
                     }

@@ -204,43 +204,6 @@ class GeminiHookyAnalyzer(
         return hook.copy(cropX = x, cropY = y)
     }
 
-    private fun generateHooks(
-        apiKey: String,
-        model: String,
-        body: ByteArray,
-        sourceDurationMs: Long,
-        sourceCaptions: List<CaptionCueUi>,
-        cancellation: AtomicBoolean,
-    ): List<HookSuggestion> {
-        val endpoint = URL("$API_ORIGIN/v1beta/models/$model:generateContent")
-        for (attempt in 0..MAX_REQUEST_RETRIES) {
-            ensureActive(cancellation)
-            val response = try {
-                request(
-                    endpoint,
-                    "POST",
-                    mapOf("X-Goog-Api-Key" to apiKey, "Content-Type" to "application/json"),
-                    body,
-                    cancellation,
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: IOException) {
-                if (attempt == MAX_REQUEST_RETRIES || cancellation.get()) throw error
-                cancellableDelay(retryDelay(attempt), cancellation)
-                continue
-            }
-            if (isRetryableStatus(response.status) && attempt < MAX_REQUEST_RETRIES) {
-                cancellableDelay(retryDelay(attempt), cancellation)
-                continue
-            }
-            if (response.status !in 200..299) throw statusError(response.status)
-            val text = generationText(response.body)
-            return GeminiCaptionRequest.parseHooks(text, sourceDurationMs, sourceCaptions)
-        }
-        throw IOException("Gemini returned an incomplete response.")
-    }
-
     private fun request(
         url: URL,
         method: String,
@@ -393,7 +356,8 @@ internal fun transcriptSections(cues: List<CaptionCueUi>): List<List<CaptionCueU
         }
         sections += cues.subList(index, end)
         if (end == cues.size) break
-        index = (index + 1 until end).firstOrNull { cues[it].startMs >= cues[end - 1].startMs - 60_000L } ?: end
+        val overlap = minOf(60_000L, (cues[end - 1].startMs - start) / 2)
+        index = (index + 1 until end).firstOrNull { cues[it].startMs >= cues[end - 1].startMs - overlap } ?: end
     }
     return sections
 }
