@@ -148,8 +148,14 @@ class GeminiHookyAnalyzer(
         try {
             for (attempt in 0..MAX_REQUEST_RETRIES) {
                 ensureActive(cancellation)
-                val response = request(URL("$API_ORIGIN/v1beta/models/$selectedModel:generateContent"), "POST",
-                    mapOf("X-Goog-Api-Key" to apiKey, "Content-Type" to "application/json"), body.toString().toByteArray(), cancellation)
+                val response = try {
+                    request(URL("$API_ORIGIN/v1beta/models/$selectedModel:generateContent"), "POST",
+                        mapOf("X-Goog-Api-Key" to apiKey, "Content-Type" to "application/json"), body.toString().toByteArray(), cancellation)
+                } catch (error: IOException) {
+                    if (attempt == MAX_REQUEST_RETRIES || cancellation.get()) throw error
+                    cancellableDelay(retryDelay(attempt), cancellation)
+                    continue
+                }
                 if (isRetryableStatus(response.status) && attempt < MAX_REQUEST_RETRIES) {
                     cancellableDelay(retryDelay(attempt), cancellation)
                     continue

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ExportCancellationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val jobId = intent.getStringExtra(MediaExportWorker.KEY_JOB_ID) ?: return

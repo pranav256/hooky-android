@@ -111,7 +111,7 @@ internal object LinkImporter {
         try {
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("Video download returned HTTP $status. The link may have expired.")
-            val expected = connection.getHeaderFieldLong("Content-Length", -1L)
+            val expected = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
             if (expected > context.filesDir.usableSpace - 256 * 1024 * 1024L) throw IOException("There is not enough free space for this source video.")
             var total = 0L
             var lastMegabyte = -1L
@@ -160,7 +160,9 @@ internal object LinkImporter {
                 buffer.clear()
                 val count = extractor.readSampleData(buffer, 0)
                 if (count < 0) break
-                info.set(0, count, extractor.sampleTime, extractor.sampleFlags)
+                if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_ENCRYPTED != 0) throw IOException("Encrypted streams require a local playable video.")
+                val flags = if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                info.set(0, count, extractor.sampleTime, flags)
                 destination.writeSampleData(tracks[index], buffer, info)
                 extractor.advance()
             }

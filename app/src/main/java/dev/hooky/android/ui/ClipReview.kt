@@ -77,18 +77,27 @@ internal fun ClipReview(
         runCatching { JSONArray(project.sourceCaptionsJson).length() }.getOrDefault(0)
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 760.dp
     LaunchedEffect(showPreview, selectedHook?.id) {
         if (showPreview && selectedHook != null) {
-            listState.animateScrollToItem(3 + hooks.size + (if (busy) 1 else 0) + (if (error != null) 1 else 0))
+            if (!wide) listState.animateScrollToItem(3 + hooks.size + (if (busy) 1 else 0) + (if (error != null) 1 else 0))
             showPreview = false
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 660.dp
+        Row(Modifier.fillMaxSize()) {
+        if (wide && selectedHook != null) {
+            LazyColumn(Modifier.width(300.dp).padding(start = 20.dp, end = 4.dp),
+                contentPadding = PaddingValues(top = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item { Text("PREVIEW", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                item { ClipPreview(source, selectedHook, project.framing, project.captionStyle, Modifier.fillMaxWidth().height(400.dp)) }
+                item { ReviewPreviewDetails(selectedHook, busy, { onEditHook(selectedHook.id) }, { onDraftExport(selectedHook) }) }
+            }
+        }
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().padding(horizontal = if (wide) 28.dp else 16.dp),
+            modifier = Modifier.weight(1f).padding(horizontal = if (wide) 24.dp else 16.dp),
             contentPadding = PaddingValues(top = 20.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -132,7 +141,7 @@ internal fun ClipReview(
                         Text("Clips · ${hooks.size}", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         TextButton(onClick = { creatingClip = true }, enabled = !busy) { Text("Create clip") }
                     }
-                    Text("Preview a cut or check it for export.", style = MaterialTheme.typography.bodySmall,
+                    Text("Preview or refine any cut. Follow automatic exports in Exports.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -163,7 +172,7 @@ internal fun ClipReview(
                         sourceUri = source.localUri.toString(),
                         hook = hook,
                         number = index + 1,
-                        wide = wide,
+                         wide = false,
                         active = selectedHook?.id == hook.id,
                         inBatch = hook.id in batchSelection,
                         busy = busy,
@@ -175,7 +184,7 @@ internal fun ClipReview(
                         onDelete = { deletingId = hook.id },
                     )
                 }
-                if (selectedHook != null) {
+                if (!wide && selectedHook != null) {
                     item(key = "preview") {
                         Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             HorizontalDivider()
@@ -197,6 +206,7 @@ internal fun ClipReview(
                 }
                 if (error == null) item(key = "reanalyze") { TextButton(onClick = onReanalyze, enabled = !busy) { Text("Analyze again") } }
             }
+        }
         }
     }
 

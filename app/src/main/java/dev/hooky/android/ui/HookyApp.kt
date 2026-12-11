@@ -80,6 +80,7 @@ private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Pr
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun HookyApp(
     repository: HookyRepository,
     analyzer: HookyAnalyzer? = null,
