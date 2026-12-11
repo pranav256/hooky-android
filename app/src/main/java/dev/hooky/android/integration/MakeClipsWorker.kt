@@ -153,6 +153,12 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
                 id
             } }
 
-        suspend fun cancel(context: Context, id: String) = withContext(Dispatchers.IO) { WorkManager.getInstance(context).cancelAllWorkByTag(id).result.get(); Unit }
+        suspend fun cancel(context: Context, id: String) = withContext(Dispatchers.IO) {
+            WorkManager.getInstance(context).cancelAllWorkByTag(id).result.get()
+            val repository = (context.applicationContext as HookyApplication).repository
+            repository.getJob(id)?.takeIf { it.status in setOf("queued", "running") }?.let {
+                repository.saveJob(it.copy(status = "cancelled", message = "Stopped · completed stages are saved"))
+            }
+        }
     }
 }

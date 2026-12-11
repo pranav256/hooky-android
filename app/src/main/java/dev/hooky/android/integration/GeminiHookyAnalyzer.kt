@@ -109,7 +109,7 @@ class GeminiHookyAnalyzer(
                                 val body = GeminiCaptionRequest.buildBody(source.title, source.durationMs, topic, cues)
                                 val values = GeminiCaptionRequest.parseHooks(client.generateJson(cleanKey, body, cancellation), source.durationMs, cues)
                                     .mapIndexed { i, hook -> hook.copy(id = "section-$index-$i") }
-                                saved.writeText(encodeSuggestions(values))
+                                saveAnalysisStage(saved, encodeSuggestions(values))
                                 values
                             }
                         } }.awaitAll().flatten()
@@ -119,14 +119,14 @@ class GeminiHookyAnalyzer(
                 onProgress(AnalyzeProgress(AnalyzeStage.ANALYZING, "Ranking ${candidates.size} moments across the whole video"))
                 val rankedFile = File(cache, "ranked.json")
                 val ranked = if (rankedFile.exists()) decodeSuggestions(rankedFile.readText()) else {
-                    rankCandidates(candidates, cleanKey, cancellation).also { rankedFile.writeText(encodeSuggestions(it)) }
+                    rankCandidates(candidates, cleanKey, cancellation).also { saveAnalysisStage(rankedFile, encodeSuggestions(it)) }
                 }
                 val hooks = ranked.mapIndexed { index, hook ->
                     ensureActive(cancellation)
                     onProgress(AnalyzeProgress(AnalyzeStage.ANALYZING, "Checking framing ${index + 1} of ${ranked.size}"))
                     val saved = File(cache, "visual-${hook.id}.json")
                     if (saved.exists()) decodeSuggestions(saved.readText()).single() else {
-                        reviewFraming(source, hook, cleanKey, cancellation).also { saved.writeText(encodeSuggestions(listOf(it))) }
+                        reviewFraming(source, hook, cleanKey, cancellation).also { saveAnalysisStage(saved, encodeSuggestions(listOf(it))) }
                     }
                 }
                 ensureActive(cancellation)
@@ -343,6 +343,14 @@ internal fun jsonRequest(instructions: String, data: String): JSONObject = JSONO
     .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray()
         .put(JSONObject().put("text", instructions)).put(JSONObject().put("text", data)))))
     .put("generationConfig", JSONObject().put("temperature", 0.2).put("responseMimeType", "application/json"))
+
+internal fun saveAnalysisStage(file: File, value: String) {
+    val temporary = File(file.parentFile, "${file.name}.tmp")
+    try {
+        temporary.writeText(value, Charsets.UTF_8)
+        if (!temporary.renameTo(file)) throw IOException("Could not save this analysis stage. Free some device storage and retry.")
+    } finally { temporary.delete() }
+}
 
 internal fun transcriptSections(cues: List<CaptionCueUi>): List<List<CaptionCueUi>> {
     if (cues.isEmpty()) return emptyList()

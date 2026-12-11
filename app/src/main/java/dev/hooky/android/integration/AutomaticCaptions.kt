@@ -69,7 +69,7 @@ internal class AutomaticCaptions(private val context: Context) {
                         CaptionCueUi(start + offset, stop + offset, text)
                     }.sortedBy { it.startMs }
                     if (chunk.zipWithNext().any { (a, b) -> a.endMs > b.startMs }) throw IOException("Automatic captions overlap. Retry this segment.")
-                    withContext(Dispatchers.IO) { saved.writeText(encodeCues(chunk)) }
+                    withContext(Dispatchers.IO) { saveAnalysisStage(saved, encodeCues(chunk)) }
                     cues += chunk
                 } finally { audio.delete() }
             }

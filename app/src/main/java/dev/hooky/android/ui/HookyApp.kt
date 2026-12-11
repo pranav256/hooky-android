@@ -888,6 +888,10 @@ private fun SettingsScreen() {
     var model by remember { mutableStateOf(analysisSettings.getModel()) }
     var modelSaved by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf<String?>(null) }
+    var license by remember { mutableStateOf<String?>(null) }
+    if (license != null) AlertDialog(onDismissRequest = { license = null }, title = { Text("NewPipeExtractor · GPL-3.0") },
+        text = { LazyColumn(Modifier.heightIn(max = 420.dp)) { item { Text(license!!, style = MaterialTheme.typography.bodySmall) } } },
+        confirmButton = { TextButton({ license = null }) { Text("Close") } })
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -919,6 +923,12 @@ private fun SettingsScreen() {
         }
         item { Text("Video links: public YouTube and direct HTTPS videos. Some videos may be unavailable or require a local import.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
         item { FeatureUnavailableCard("Instagram publishing", "Not available yet on Android.", "Export the MP4 and share it from your device.") }
+        item {
+            Text("Open-source software", style = MaterialTheme.typography.titleMedium)
+            Text("YouTube extraction uses NewPipeExtractor v0.27.1, copyright NewPipe contributors, GPL-3.0. Supplied without warranty. You may redistribute it under its license terms. Source: github.com/TeamNewPipe/NewPipeExtractor", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton({ license = context.assets.open("third-party/NewPipe-LICENSE.txt").bufferedReader().use { it.readText() } }) { Text("Read license") }
+        }
     }
 }
 
