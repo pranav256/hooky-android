@@ -9,6 +9,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -76,7 +82,7 @@ fun interface HookyAnalyzer {
     ): List<HookSuggestion>
 }
 
-private enum class Destination(val title: String) { THEMES("Themes"), WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
+private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings"), THEMES("Themes") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
@@ -91,7 +97,7 @@ fun HookyApp(
         val scope = rememberCoroutineScope()
         val projects by repository.observeProjects().collectAsState(initial = emptyList())
         val allJobs by repository.observeAllJobs().collectAsState(initial = emptyList())
-        var destination by rememberSaveable { mutableStateOf(Destination.THEMES) }
+        var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
         var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
         var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var selectedProject by remember { mutableStateOf<ProjectRecord?>(null) }
@@ -470,26 +476,25 @@ fun HookyApp(
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+            BoxWithConstraints(Modifier.fillMaxSize().analogPaper().statusBarsPadding()) {
             val wide = maxWidth >= 840.dp
-            Row(Modifier.fillMaxSize()) {
-            if (wide) Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.width(152.dp).fillMaxHeight().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("HOOKY", Modifier.padding(horizontal = 14.dp, vertical = 16.dp), fontWeight = FontWeight.Black,
-                        style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    Destination.entries.forEach { item ->
-                        FilledTonalButton(onClick = { destination = item }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            .semantics { selected = destination == item },
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (destination == item) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                contentColor = if (destination == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) { Text(item.title) }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text("YOUR VIDEO.\nYOUR STUDIO.", Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val primaryDestinations = Destination.entries.filter { it != Destination.THEMES }
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    AnalogWordmark()
+                    if (wide) Text("THE SHORT-FORM SOCIAL CLUB\nPERSONAL EDITION / ANALOG CLUB", Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
+                    else Spacer(Modifier.weight(1f))
+                    if (wide) primaryDestinations.forEach { item ->
+                        TextButton(onClick = { destination = item }, shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { selected = destination == item },
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = if (destination == item) AnalogColors.Warm else Color.Transparent,
+                                contentColor = if (destination == item) AnalogColors.Accent else AnalogColors.Muted)) { Text(item.title) }
+                    } else PaperTag("ANALOG CLUB")
                 }
-            }
+                AnalogRule(Modifier.padding(horizontal = if (wide) 32.dp else 20.dp))
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 1200.dp).fillMaxSize()) {
@@ -596,20 +601,22 @@ fun HookyApp(
                                 }.onFailure { exportError = "Android could not open the share sheet. The saved video is still available in Movies/Hooky." }
                             },
                         )
-                        Destination.SETTINGS -> SettingsScreen()
+                        Destination.SETTINGS -> SettingsScreen(onThemes = { destination = Destination.THEMES })
                     }
                     }
                 }
                 if (!wide) {
                 HorizontalDivider()
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Destination.values().forEach { item ->
-                            TextButton(
-                                onClick = { destination = item },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = destination == item },
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = if (destination == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                 Surface(color = AnalogColors.Card) {
+                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp)) {
+                         primaryDestinations.forEach { item ->
+                             TextButton(
+                                 onClick = { destination = item },
+                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = destination == item },
+                                 shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(horizontal = 4.dp),
+                                 colors = ButtonDefaults.textButtonColors(
+                                     contentColor = if (destination == item) AnalogColors.Accent else AnalogColors.Muted,
+                                     containerColor = if (destination == item) AnalogColors.Warm else Color.Transparent,
                                 ),
                             ) { Text(item.title, fontWeight = if (destination == item) FontWeight.Bold else FontWeight.Normal) }
                         }
@@ -648,10 +655,10 @@ private fun WorkScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("STUDIO", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Text("YOUR CURRENT ROLL", style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
                 Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onNewVideo, enabled = !busy) { Text("New video") }
+            TextButton(onNewVideo, enabled = !busy) { Text("＋ New video") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             WorkStage.values().forEachIndexed { index, item ->
@@ -710,38 +717,37 @@ private fun AnalyzeFlow(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         item {
-            Text("One video. A fresh set of clips.", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("Hooky chooses the moments, checks framing, adds captions and exports automatically.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            AnalogPageTitle("CUT. CAPTION. KEEP.", if (analyzing) "Finding the good parts." else "A new story in this roll.",
+                "Hooky chooses the moments, frames them, adds captions and exports automatically.")
         }
         item {
+            PaperPanel(Modifier.fillMaxWidth()) {
             SourceThumbnail(source.localUri.toString(), source.durationMs / 3L, Modifier.fillMaxWidth().heightIn(max = 280.dp).aspectRatio(16f / 9f))
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(source.title, fontWeight = FontWeight.SemiBold)
-                Text("${formatClipTime(source.durationMs)} · ${source.width} × ${source.height} · Local video",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (source.durationMs < 15_000L) Text(
-                    "Subtitle analysis needs at least a 15-second source. You can still set a clip's timing yourself.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(source.title, style = MaterialTheme.typography.titleMedium)
+            Text("${formatClipTime(source.durationMs)} · ${source.width} × ${source.height} · Original kept",
+                style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
+            if (source.durationMs < 15_000L) Text(
+                "Subtitle analysis needs at least a 15-second source. You can still set a clip’s timing yourself.",
+                style = MaterialTheme.typography.bodySmall, color = AnalogColors.Muted)
             }
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Button(onClick = { onAnalyze(if (advanced) project.topic else "") },
-                    enabled = !busy && analyzerAvailable && project.durationMs >= 15_000L,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                    Text(if (analyzing) "Making your clips…" else if (analysisError != null) "Retry Make clips" else "Make clips")
+                StampButton(if (analyzing) "Making your clips…" else if (analysisError != null) "Retry Make clips" else "Make clips →",
+                    { onAnalyze(if (advanced) project.topic else "") }, Modifier.fillMaxWidth(),
+                    enabled = !busy && analyzerAvailable && project.durationMs >= 15_000L)
+                Text(if (captionsReady) "Saved captions will be reused." else "Captions are prepared automatically from audio.",
+                    style = MaterialTheme.typography.bodySmall, color = AnalogColors.Muted)
+                Text("AI uses captions, images and audio. Video stays local.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                if (analysisError != null) PaperPanel(Modifier.fillMaxWidth()) {
+                    Text("Your work is safe.", style = MaterialTheme.typography.titleLarge)
+                    Text(analysisError, color = MaterialTheme.colorScheme.error)
+                    Text("Retry to reuse the stages already saved.", style = MaterialTheme.typography.bodySmall)
                 }
-                Text(if (captionsReady) "Saved captions will be reused. No need to import them again." else "Captions are prepared automatically from audio.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Your original video stays local. Gemini receives timed captions and two preview images per clip. If captions are missing, audio segments are sent to prepare them using your API key.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (analysisError != null) Text(analysisError, color = MaterialTheme.colorScheme.error)
                 if (analysisWarning != null) Text(analysisWarning, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (analyzing) {
-                    ProgressCard(progress ?: AnalyzeProgress(AnalyzeStage.PREPARING))
-                    TextButton(onCancel) { Text("Stop processing · keep saved stages") }
+                    StudioProgress(progress?.message ?: "Preparing timed captions…", onCancel)
                 }
                 TextButton({ advanced = !advanced }, enabled = !busy) { Text(if (advanced) "Hide advanced options" else "Advanced options") }
             }
@@ -786,38 +792,34 @@ private fun AnalyzeFlow(
 }
 
 @Composable
-private fun ProgressCard(progress: AnalyzeProgress) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Text(progress.message ?: when (progress.stage) {
-            AnalyzeStage.PREPARING -> "Preparing timed subtitles…"
-            AnalyzeStage.ANALYZING -> "Finding moments in your subtitles…"
-            AnalyzeStage.COMPLETE -> "Suggestions ready for review"
-        }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
 private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord) -> Unit, onDelete: (ProjectRecord) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Projects", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold); Text("Your drafts stay on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (projects.isEmpty()) item { EmptyState("No projects yet", "Choose a video in Studio to create your first draft.") }
-        items(projects, key = { it.id }) { project -> ProjectRow(project, onOpen, onDelete) }
-    }
-}
-
-@Composable
-private fun ProjectRow(project: ProjectRecord, onOpen: (ProjectRecord) -> Unit, onDelete: ((ProjectRecord) -> Unit)? = null) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(project.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${formatClipTime(project.durationMs)} · ${decodeSuggestions(project.hooksJson).size} clips", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+    var deleting by remember { mutableStateOf<ProjectRecord?>(null) }
+    LazyVerticalGrid(columns = GridCells.Adaptive(280.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                AnalogPageTitle("THE ARCHIVE", "Every roll has a story.", "${projects.size} saved projects. Your drafts stay on this device.")
+                AnalogRule()
             }
-            TextButton({ onOpen(project) }) { Text("Open") }
-            if (onDelete != null) TextButton({ onDelete(project) }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
+        if (projects.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("A fresh start", "Choose a video in Studio to start your first roll.") }
+        items(projects, key = { it.id }) { project ->
+            PaperPanel(Modifier.fillMaxWidth()) {
+                SourceThumbnail(project.sourceUri, 0L, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+                Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · ${decodeSuggestions(project.hooksJson).size} clips",
+                    color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    StampButton("Open roll ↗", { onOpen(project) }, Modifier.weight(1f), secondary = true)
+                    TextButton({ deleting = project }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
         }
     }
+    deleting?.let { project -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete this project?") },
+        text = { Text("Remove “${project.name}” and its saved edits from Hooky? Exported videos remain on your device.") },
+        confirmButton = { TextButton({ deleting = null; onDelete(project) }) { Text("Delete project") } },
+        dismissButton = { TextButton({ deleting = null }) { Text("Keep project") } }) }
 }
 
 @Composable
@@ -829,47 +831,55 @@ private fun ExportsScreen(
     val projectsById = projects.associateBy(ProjectRecord::id)
     val jobs = allJobs.mapNotNull { job -> projectsById[job.projectId]?.let { it to job } }
         .sortedByDescending { it.second.createdAt }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text("Exports", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Completed videos are saved to Movies/Hooky and can be shared from here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LazyVerticalGrid(columns = GridCells.Adaptive(310.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            AnalogPageTitle("THE RELEASE SHEET", "Ready for the world.", "Completed MP4s are saved in Movies/Hooky. Play them here, or pass them on.")
+            AnalogRule()
             if (notificationMessage != null) Text(notificationMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             if (error != null) { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClearError) { Text("Dismiss") } }
+            }
         }
-        if (jobs.isEmpty()) item { EmptyState("Nothing exported yet", "Open a project in Studio, review its moments, and export a clip.") }
+        if (jobs.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("The next release starts here.", "Make clips in Studio, then find your finished videos here.") }
         items(jobs, key = { it.second.id }) { (project, job) ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(14.dp)) {
+            Surface(color = AnalogColors.Card, shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, AnalogColors.Rule)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        PaperTag(when(job.status) { "completed" -> "SAVED"; "failed" -> "NEEDS ATTENTION"; "cancelled" -> "STOPPED"; else -> "IN PROGRESS" },
+                            color = if (job.status == "completed") AnalogColors.Green else AnalogColors.Accent)
+                        Spacer(Modifier.weight(1f))
+                        if (job.status in setOf("queued", "running", "retrying")) Text("${(job.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    }
+                    val request = remember(job.requestJson) { runCatching { JSONObject(job.requestJson ?: "{}") }.getOrNull() }
+                    SourceThumbnail(project.sourceUri, request?.optLong("startMs") ?: 0L, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            val request = remember(job.requestJson) { runCatching { JSONObject(job.requestJson ?: "{}") }.getOrNull() }
                             val hook = remember(project.hooksJson, job.requestJson) { decodeSuggestions(project.hooksJson).firstOrNull {
                                 it.startMs == request?.optLong("startMs", -1) && it.endMs == request.optLong("endMs", -1)
                             } }
-                            Text(hook?.title ?: project.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(hook?.title ?: project.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (job.kind == "export") Text("1080 × 1920 · MP4 · ${formatClipTime((request?.optLong("endMs") ?: 0) - (request?.optLong("startMs") ?: 0))}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                             Text(job.message ?: job.status.replaceFirstChar(Char::uppercase), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         }
-                        Text("${(job.progress * 100).toInt()}%", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                     }
                     if (job.status == "running" || job.status == "queued" || job.status == "retrying") {
                         LinearProgressIndicator(progress = { job.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         when (job.status) {
                             "queued", "running", "retrying" -> OutlinedButton({ onCancel(job.id) }) { Text("Cancel") }
                             "failed", "cancelled" -> {
-                                Button({ onRetry(project, job) }, enabled = job.requestJson != null) { Text("Retry") }
+                                StampButton("Retry", { onRetry(project, job) }, enabled = job.requestJson != null)
                                 if (job.requestJson == null) Text("Original export settings are unavailable for this job.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                             }
                             "completed" -> {
                                 val output = runCatching { JSONArray(job.outputFilesJson).optString(0).takeIf(String::isNotBlank)?.let(Uri::parse) }.getOrNull()
                                 if (output != null) {
-                                    Button({ onPlay(output) }) { Text("Play") }
-                                    OutlinedButton({ onShare(output) }) { Text("Share") }
+                                    StampButton("Play", { onPlay(output) }, Modifier.weight(1f))
+                                    StampButton("Share ↗", { onShare(output) }, Modifier.weight(1f), secondary = true)
                                 }
-                                if (job.kind == "export") Text("Saved to device", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
                             }
                         }
                     }
@@ -880,7 +890,7 @@ private fun ExportsScreen(
 }
 
 @Composable
-private fun SettingsScreen() {
+private fun SettingsScreen(onThemes: () -> Unit) {
     val context = LocalContext.current
     val keyStore = remember { ApiKeyStore(context) }
     var apiKey by remember { mutableStateOf(runCatching { keyStore.get().orEmpty() }.getOrDefault("")) }
@@ -894,21 +904,31 @@ private fun SettingsScreen() {
     if (license != null) AlertDialog(onDismissRequest = { license = null }, title = { Text("NewPipeExtractor · GPL-3.0") },
         text = { LazyColumn(Modifier.heightIn(max = 420.dp)) { item { Text(license!!, style = MaterialTheme.typography.bodySmall) } } },
         confirmButton = { TextButton({ license = null }) { Text("Close") } })
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Your provider key stays encrypted with Android Keystore.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            AnalogPageTitle("BACKSTAGE", "Make yourself at home.", "Your studio, your preferences. Your provider key stays encrypted on this device.")
         }
         item {
+            PaperPanel(Modifier.fillMaxWidth()) {
+            PaperTag("ANALOG CLUB")
+            Text("A little less digital.", style = MaterialTheme.typography.headlineSmall)
+            Text("Warm paper. Good stories. A place for every cut.", color = AnalogColors.Muted)
+            TextButton(onThemes) { Text("Browse the design collection ↗") }
+            }
+        }
+        item {
+            PaperPanel(Modifier.fillMaxWidth()) {
+            Text("Your connection", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(apiKey, { apiKey = it; saved = false; keyError = null }, label = { Text("Gemini API key") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            Button({ runCatching { keyStore.set(apiKey.trim()) }.onSuccess { saved = true }.onFailure { keyError = "The key could not be saved. Try again." } }, Modifier.fillMaxWidth()) {
-                Text(if (saved) "Saved securely" else "Save Gemini key")
-            }
+            StampButton(if (saved) "Saved securely" else "Save Gemini key", { runCatching { keyStore.set(apiKey.trim()) }.onSuccess { saved = true }.onFailure { keyError = "The key could not be saved. Try again." } }, Modifier.fillMaxWidth())
             if (keyError != null) Text(keyError!!, color = MaterialTheme.colorScheme.error)
             Text("Gemini receives timed captions and selected preview images. If captions are missing, audio segments are sent to prepare them. The original video stays local. Requests use your saved API key.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            }
         }
         item {
+            PaperPanel(Modifier.fillMaxWidth()) {
+            Text("The cutting-room assistant", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(model, { model = it; modelSaved = false; modelError = null },
                 label = { Text("Gemini model") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 supportingText = { Text("Choose a model available to your API key. You can change it if a model is busy.") })
@@ -916,12 +936,11 @@ private fun SettingsScreen() {
                 TextButton({ model = "gemini-3.8-flash"; modelSaved = false }) { Text("3.8 Flash") }
                 TextButton({ model = "gemini-3.7-flash"; modelSaved = false }) { Text("3.7 Flash") }
             }
-            Button({ runCatching { analysisSettings.setModel(model) }
+            StampButton(if (modelSaved) "Model saved" else "Save model", { runCatching { analysisSettings.setModel(model) }
                 .onSuccess { model = analysisSettings.getModel(); modelSaved = true; modelError = null }
-                .onFailure { modelError = it.message ?: "The model could not be saved." } }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (modelSaved) "Model saved" else "Save model")
-            }
+                .onFailure { modelError = it.message ?: "The model could not be saved." } }, modifier = Modifier.fillMaxWidth())
             if (modelError != null) Text(modelError!!, color = MaterialTheme.colorScheme.error)
+            }
         }
         item { Text("Video links: public YouTube and direct HTTPS videos. Some videos may be unavailable or require a local import.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
         item { FeatureUnavailableCard("Instagram publishing", "Not available yet on Android.", "Export the MP4 and share it from your device.") }
@@ -936,7 +955,7 @@ private fun SettingsScreen() {
 
 @Composable
 private fun FeatureUnavailableCard(title: String, state: String, action: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(14.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(4.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(state, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -947,7 +966,7 @@ private fun FeatureUnavailableCard(title: String, state: String, action: String)
 
 @Composable
 private fun EmptyState(title: String, message: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, AnalogColors.Rule)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)

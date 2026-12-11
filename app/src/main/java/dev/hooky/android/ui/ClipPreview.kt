@@ -159,7 +159,7 @@ internal fun ClipPreview(
             val frameWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             AndroidView(
                 modifier = Modifier.width(frameWidth).aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(16.dp)).background(Color.Black),
+                    .clip(RoundedCornerShape(4.dp)).background(Color.Black),
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
                         useController = false

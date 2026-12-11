@@ -160,11 +160,13 @@ internal fun ClipEditor(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            TextButton(onBack) { Text("‹ Review hooks") }
-            Text("Edit clip", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(source.title, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onBack) { Text("← Back to contact sheet") }
+            AnalogPageTitle("THE CUTTING TABLE", "Make it your own.", source.title)
         }
-        item { ClipPreview(source, previewHook, framing, captionStyle, Modifier.fillMaxWidth().height(420.dp)) }
+        item { PaperPanel(Modifier.fillMaxWidth()) {
+            PaperTag("${formatClipTime(previewHook.endMs - previewHook.startMs)} CUT")
+            ClipPreview(source, previewHook, framing, captionStyle, Modifier.fillMaxWidth().height(420.dp))
+        } }
         item {
             OutlinedTextField(
                 value = title,
@@ -286,8 +288,8 @@ internal fun ClipEditor(
                         saveMessage = "Draft updated."
                     }
                 }, enabled = canEdit, modifier = Modifier.weight(1f)) { Text("Save draft") }
-                Button(onClick = { commitFields()?.let { (updatedProject, updatedHook) -> onExport(updatedProject, updatedHook) } },
-                    enabled = canEdit, modifier = Modifier.weight(1f)) { Text("Export clip") }
+                StampButton("Export clip →", { commitFields()?.let { (updatedProject, updatedHook) -> onExport(updatedProject, updatedHook) } },
+                    enabled = canEdit, modifier = Modifier.weight(1f))
             }
         }
     }
