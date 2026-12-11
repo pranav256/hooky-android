@@ -76,7 +76,7 @@ fun interface HookyAnalyzer {
     ): List<HookSuggestion>
 }
 
-private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
+private enum class Destination(val title: String) { THEMES("Themes"), WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
@@ -91,7 +91,7 @@ fun HookyApp(
         val scope = rememberCoroutineScope()
         val projects by repository.observeProjects().collectAsState(initial = emptyList())
         val allJobs by repository.observeAllJobs().collectAsState(initial = emptyList())
-        var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
+        var destination by rememberSaveable { mutableStateOf(Destination.THEMES) }
         var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
         var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var selectedProject by remember { mutableStateOf<ProjectRecord?>(null) }
@@ -494,6 +494,7 @@ fun HookyApp(
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 1200.dp).fillMaxSize()) {
                     when (destination) {
+                        Destination.THEMES -> ThemeGallery()
                         Destination.WORK -> WorkScreen(
                             projects = projects,
                             source = source,

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Hooky · Choose a direction</title>
+  <link rel="stylesheet" href="lab.css">
+  <script defer src="catalog.js"></script>
+  <script defer src="lab.js"></script>
+</head>
+<body>
+  <header class="lab-header">
+    <div class="lab-brand"><span class="brand-mark" aria-hidden="true">h.</span><span>Hooky <small>Design collection</small></span></div>
+    <span class="bundle-note">10 directions · bundled offline</span>
+  </header>
+  <main id="collection">
+    <section class="intro">
+      <p class="eyebrow">A studio that feels like yours</p>
+      <h1>Find your Hooky.</h1>
+      <p>Ten ways to shape the same studio. Open a direction, explore its screens, and save your favourite.</p>
+      <div class="collection-controls"><button id="shortlist-toggle" aria-pressed="false">Show favourites</button><span id="collection-count">All 10 directions</span></div>
+    </section>
+    <div id="theme-grid" class="theme-grid"></div>
+    <footer class="lab-footer">Interactive design mockups. Your videos, projects and exports stay separate. <a href="licenses.html">Sources &amp; licenses</a></footer>
+  </main>
+  <section id="detail" class="detail" hidden aria-label="Theme preview">
+    <div class="preview-toolbar">
+      <button id="back">← All themes</button>
+      <div class="direction-name"><strong id="direction-title"></strong><small id="direction-origin"></small></div>
+      <button id="favorite" aria-pressed="false">♡ Save favourite</button>
+      <button id="next-theme" aria-label="Next theme">Next →</button>
+    </div>
+    <div class="screen-toolbar">
+      <div class="state-options" role="group" aria-label="Preview screen">
+        <button data-screen="import" aria-pressed="false">Import</button>
+        <button data-screen="processing" aria-pressed="false">Processing</button>
+        <button data-screen="results" aria-pressed="true">Clips</button>
+        <button data-screen="error" aria-pressed="false">Error</button>
+      </div>
+      <span id="direction-description"></span>
+    </div>
+    <iframe id="preview" title="Hooky theme preview"></iframe>
+    <div class="detail-footer"><span id="choice-message" role="status">Save a favourite to keep your choice on this device.</span><button id="choose">Choose this direction</button></div>
+  </section>
+</body>
+</html>

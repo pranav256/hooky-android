@@ -1,0 +1,124 @@
+{
+  "provider": "Local Eidova MCP",
+  "systems": [
+    {
+      "id": "airbnb",
+      "source": {
+        "kind": "registry",
+        "componentSource": "airbnb",
+        "license": "MIT",
+        "uri": "design://eidova/design-systems/airbnb",
+        "tokenUri": "design://eidova/design-systems/airbnb/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/airbnb/preview?path=components.html"
+      },
+      "kitSha256": "32c9bdf2f7dc4b617726a1bf54e8b8b1f5a761216d88be124bdf9e246eb23450",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "linear-quality",
+      "source": {
+        "kind": "registry",
+        "componentSource": "linear-quality",
+        "license": "MIT"
+      },
+      "kitSha256": "4d7cab5be9a6b4047c87eb6d1d4c5ee3291cc63de432cddaa4164d4402830c3c",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "notion",
+      "source": {
+        "kind": "registry",
+        "componentSource": "notion",
+        "license": "MIT",
+        "uri": "design://eidova/design-systems/notion",
+        "tokenUri": "design://eidova/design-systems/notion/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/notion/preview?path=components.html"
+      },
+      "kitSha256": "0caad74175d2c6c44984c45ab0af9db140f2a9ca6dfbc94e2bba251a7e7b4523",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "spotify",
+      "source": {
+        "kind": "bundled",
+        "componentSource": "minimal-light",
+        "license": "Apache-2.0",
+        "uri": "design://eidova/design-systems/spotify",
+        "tokenUri": "design://eidova/design-systems/spotify/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/spotify/preview?path=components.html"
+      },
+      "kitSha256": "2e01efc309488285a475d65f9db6b8697dfcea06c40e11d2a935036eabeca8a4",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "arc",
+      "source": {
+        "kind": "bundled",
+        "componentSource": "minimal-light",
+        "license": "Apache-2.0",
+        "uri": "design://eidova/design-systems/arc",
+        "tokenUri": "design://eidova/design-systems/arc/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/arc/preview?path=components.html"
+      },
+      "kitSha256": "5b32740427d0a2181952dd94d9d4acd336c4281a4a66e264f58637ebe635da8a",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "glassmorphic-dark",
+      "source": {
+        "kind": "registry",
+        "componentSource": "glassmorphic-dark",
+        "license": "MIT"
+      },
+      "kitSha256": "b7a0b5290f54e1a18cb1b424b8d6c6baa3df8bf2260ee61e8a9e52575984ac70",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "inset-dark",
+      "source": {
+        "kind": "registry",
+        "componentSource": "inset-dark",
+        "license": "MIT"
+      },
+      "kitSha256": "a13ca7d67ebfb7e573f21dee52bd8958b5902a92965eca5691f1b625af9a667d",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "brutalism",
+      "source": {
+        "kind": "bundled",
+        "componentSource": "minimal-light",
+        "license": "Apache-2.0",
+        "uri": "design://eidova/design-systems/brutalism",
+        "tokenUri": "design://eidova/design-systems/brutalism/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/brutalism/preview?path=components.html"
+      },
+      "kitSha256": "ff0e6bf12fc6517031b15340f998054915aa4c4bcbcbc73d4c265154636ba3e4",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "tv-style",
+      "source": {
+        "kind": "registry",
+        "componentSource": "tv-style",
+        "license": "MIT"
+      },
+      "kitSha256": "ff04d2690afd5233bd2667c1031a99de92837e8f982e7c07a7d7bdcfc9b694ba",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    },
+    {
+      "id": "dithered",
+      "source": {
+        "kind": "bundled",
+        "componentSource": "minimal-light",
+        "license": "Apache-2.0",
+        "uri": "design://eidova/design-systems/dithered",
+        "tokenUri": "design://eidova/design-systems/dithered/files/tokens.css",
+        "previewUrl": "http://127.0.0.1:63342/api/resources/design-systems/dithered/preview?path=components.html"
+      },
+      "kitSha256": "3a0fbcb47440f4a49b0ed2984e06c770389a37f1e1f6385a0b4f41954a334606",
+      "adaptation": "Hooky-specific layout, offline Inter substitute; original tokens/component materials with local accessibility repairs in preview.css."
+    }
+  ],
+  "endorsement": "Brand names identify design references; no endorsement or proprietary fonts implied."
+}
