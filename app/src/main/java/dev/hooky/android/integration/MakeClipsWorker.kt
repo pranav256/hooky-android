@@ -58,6 +58,8 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
             setForeground(notification(project.name, message))
         }
         return try {
+            val key = ApiKeyStore(applicationContext).get().orEmpty()
+            check(key.isNotBlank()) { "Add your Gemini key in Settings, then retry Make clips." }
             stage("Opening video", 0.02f)
             if (project.sourceUri == null) {
                 val imported = LinkImporter.importLink(applicationContext, request.getString("url"), project.id) { message -> stage(message, 0.06f) }
@@ -68,9 +70,15 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
             }
             val source = ImportedSource(project.id, project.sourceTitle ?: project.name, Uri.parse(requireNotNull(project.sourceUri)),
                 project.durationMs, project.sourceWidth, project.sourceHeight, project.sourceSizeBytes, project.sourceMimeType)
-            val key = ApiKeyStore(applicationContext).get().orEmpty()
-            check(key.isNotBlank()) { "Add your Gemini key in Settings, then retry Make clips." }
             var cues = decodeCues(project.sourceCaptionsJson)
+            if (cues.isEmpty()) {
+                val downloadedCaptions = java.io.File(applicationContext.filesDir, "sources/${project.id}/captions.json")
+                if (downloadedCaptions.exists()) cues = decodeCues(withContext(Dispatchers.IO) { downloadedCaptions.readText() })
+                if (cues.isNotEmpty()) {
+                    project = project.copy(sourceCaptionsJson = encodeCues(cues))
+                    repository.saveProject(project)
+                }
+            }
             if (cues.isEmpty()) {
                 cues = AutomaticCaptions(applicationContext).prepare(source, key, cancellation) { stage(it, 0.15f) }
                 project = project.copy(sourceCaptionsJson = encodeCues(cues))
@@ -98,7 +106,7 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
                     MediaExportSpec(sourceUri = requireNotNull(project.sourceUri), startMs = hook.startMs, endMs = hook.endMs,
                         framing = project.framing, cropX = hook.cropX, cropY = hook.cropY, captionStyle = project.captionStyle,
                         captions = dev.hooky.android.ui.KotlinHookyDomain().visibleCaptions(hook).map { ExportCaptionCue(it.startMs, it.endMs, it.text) })
-                }).also { created ->
+                }, reuseCompleted = true).also { created ->
                     request.put("exportJobs", JSONArray(created))
                     repository.getJob(id)?.let { repository.saveJob(it.copy(requestJson = request.toString())) }
                 }

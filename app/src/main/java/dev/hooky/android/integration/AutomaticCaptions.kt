@@ -9,6 +9,8 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.AudioEncoderSettings
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.ui.CaptionCueUi
 import dev.hooky.android.ui.decodeCues
@@ -80,6 +82,8 @@ internal class AutomaticCaptions(private val context: Context) {
         file.delete()
         suspendCancellableCoroutine<Unit> { continuation ->
             val transformer = Transformer.Builder(context).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .setEncoderFactory(DefaultEncoderFactory.Builder(context)
+                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(64_000).build()).build())
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
                         if (continuation.isActive) continuation.resume(Unit)

@@ -50,7 +50,7 @@ private const val MAX_HOOK_CAPTIONS = 200
 private const val MAX_TITLE_LENGTH = 100
 private const val MAX_REASON_LENGTH = 1_000
 private const val MAX_CAPTION_LENGTH = 1_000
-private const val REQUEST_TIMEOUT_MS = 30 * 60 * 1000
+private const val REQUEST_TIMEOUT_MS = 3 * 60 * 1000
 
 /** Caption selection with section coverage, global ranking and bounded visual review. */
 class GeminiHookyAnalyzer(
@@ -80,7 +80,7 @@ class GeminiHookyAnalyzer(
             return withContext(Dispatchers.IO) {
                 ensureActive(cancellation)
                 onProgress(AnalyzeProgress(AnalyzeStage.PREPARING))
-                GeminiCaptionRequest.buildBody(source.title, source.durationMs, topic, sourceCaptions)
+                GeminiCaptionRequest.validateSourceCaptions(sourceCaptions, source.durationMs)
                 if (source.durationMs < MIN_HOOK_DURATION_MS) {
                     onProgress(AnalyzeProgress(AnalyzeStage.COMPLETE))
                     return@withContext emptyList()
@@ -138,10 +138,11 @@ class GeminiHookyAnalyzer(
         }
     }
 
+    @OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
     internal suspend fun generateJson(apiKey: String, body: JSONObject, cancellation: AtomicBoolean): String = withContext(Dispatchers.IO) {
         val selectedModel = model ?: settings.getModel()
         validateModelName(selectedModel)
-        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+        val handle = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
             if (cause is CancellationException) activeConnection.getAndSet(null)?.disconnect()
         }
         try {
@@ -171,6 +172,7 @@ class GeminiHookyAnalyzer(
             "Choose up to 8 by clear opening, complete payoff, useful insight, surprise, humour or emotion. " +
             "Do not require any category. Avoid repeated subjects and overlapping ranges. Only return existing ids in best-first order as {\"ids\":[\"id\"]}.", data.toString())
         val ids = JSONObject(generateJson(key, body, cancellation)).getJSONArray("ids")
+        if (ids.length() > MAX_HOOKS) throw IOException("Ranking returned too many clips. Retry to reuse completed scans.")
         val selected = (0 until ids.length()).map { index -> unique.firstOrNull { it.id == ids.getString(index) }
             ?: throw IOException("Ranking returned an unknown clip. Retry to reuse the section scans.") }
         return nonOverlappingHooks(selected).take(MAX_HOOKS)
@@ -494,7 +496,7 @@ internal object GeminiCaptionRequest {
         return result
     }
 
-    private fun validateSourceCaptions(cues: List<CaptionCueUi>, durationMs: Long) {
+    internal fun validateSourceCaptions(cues: List<CaptionCueUi>, durationMs: Long) {
         if (durationMs <= 0L) throw IOException("Import a video with a valid duration before finding hooks.")
         if (cues.isEmpty()) throw IOException("Import timed SRT or VTT captions before finding hooks.")
         if (cues.size > MAX_SOURCE_CAPTIONS) throw IOException("Imported subtitles exceed the analysis limit.")

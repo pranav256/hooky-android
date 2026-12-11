@@ -33,6 +33,7 @@ internal fun StudioWelcome(
     onCancel: () -> Unit, onExports: () -> Unit,
 ) {
     var link by rememberSaveable { mutableStateOf("") }
+    var showDataDetails by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 760.dp
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = if (wide) 36.dp else 20.dp),
@@ -42,7 +43,7 @@ internal fun StudioWelcome(
                 Spacer(Modifier.height(24.dp))
                 Text("Long video.\nGreat short clips.", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold)
-                Text("Bring the video. Hooky finds the moments, frames the shot, adds captions and makes your clips.",
+                Text("Add a video. Hooky finds, captions and exports the best moments.",
                     Modifier.widthIn(max = 540.dp).padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge)
             }
@@ -61,7 +62,10 @@ internal fun StudioWelcome(
                         }
                         OutlinedButton(onImport, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Choose a video from this device") }
                         Text("1080 × 1920 MP4 · automatic selection · ready to share", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        Text("Your original video stays local. Gemini receives captions and two preview images per clip. If captions are missing, Hooky sends audio segments to prepare them using your API key.",
+                        Text("AI uses captions, preview images and audio when needed. Original video stays local.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        TextButton({ showDataDetails = !showDataDetails }) { Text(if (showDataDetails) "Hide data details" else "What gets sent?") }
+                        if (showDataDetails) Text("Gemini receives timed captions and two preview images per chosen clip. If captions are missing, audio segments are sent to prepare them. Requests use your saved Gemini key and its usage limits.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
                         if (job != null && job.status in setOf("queued", "running")) {

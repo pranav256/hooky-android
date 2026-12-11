@@ -363,6 +363,7 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
             repository: HookyRepository,
             project: ProjectRecord,
             specs: List<MediaExportSpec>,
+            reuseCompleted: Boolean = false,
         ): List<String> = withContext(Dispatchers.IO) {
             require(specs.isNotEmpty() && specs.size <= 50) { "Choose between 1 and 50 clips to export." }
             requireNotNull(project.sourceUri) { "This project no longer has a local video." }
@@ -372,7 +373,7 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
             val selected = specs.map(MediaExportSpec::withDraftDuration).distinct()
             queueMutex.withLock {
                 val existing = repository.observeJobs(project.id).first()
-                    .filter { it.status in setOf("queued", "running", "retrying") }
+                    .filter { it.kind == "export" && (it.status in setOf("queued", "running", "retrying") || (reuseCompleted && it.status == "completed")) }
                     .mapNotNull { job ->
                         runCatching { parseExportSpec(JSONObject(requireNotNull(job.requestJson))) to job.id }.getOrNull()
                     }.toMap()

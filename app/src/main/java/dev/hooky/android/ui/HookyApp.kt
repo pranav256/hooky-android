@@ -115,6 +115,13 @@ fun HookyApp(
         var topicSaveJob by remember { mutableStateOf<Job?>(null) }
         val studioJob = allJobs.filter { it.kind == "studio" && it.projectId == selectedProjectId }.maxByOrNull { it.createdAt }
         val studioBusy = studioJob?.status in setOf("queued", "running")
+        var completedStudioId by rememberSaveable { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(allJobs) {
+            if (selectedProjectId == null) {
+                selectedProjectId = allJobs.firstOrNull { it.kind == "studio" && it.status in setOf("queued", "running") }?.projectId
+            }
+        }
 
         LaunchedEffect(studioJob, projects) {
             analyzing = studioBusy
@@ -129,7 +136,10 @@ fun HookyApp(
                     if (values.none { it.id == selectedId }) selectedId = values.firstOrNull()?.id
                 }
                 if (studioJob.status == "failed") analysisError = studioJob.message
-                if (studioJob.status == "completed" && values.isNotEmpty()) workStage = WorkStage.REVIEW
+                if (studioJob.status == "completed" && values.isNotEmpty() && completedStudioId != studioJob.id) {
+                    completedStudioId = studioJob.id
+                    workStage = WorkStage.REVIEW
+                }
                 progress = AnalyzeProgress(AnalyzeStage.ANALYZING, studioJob.message)
             }
         }
@@ -151,7 +161,6 @@ fun HookyApp(
 
         fun openProject(project: ProjectRecord) {
             topicSaveJob?.cancel()
-            selectedProject?.let { previous -> scope.launch { repository.saveProject(previous) } }
             analysisCancellation?.set(true)
             analysisJob?.cancel()
             analyzing = false
@@ -200,7 +209,6 @@ fun HookyApp(
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             topicSaveJob?.cancel()
-            selectedProject?.let { previous -> scope.launch { repository.saveProject(previous) } }
             analysisCancellation?.set(true)
             analysisJob?.cancel()
             scope.launch {
@@ -416,7 +424,7 @@ fun HookyApp(
                 try {
                     val parsed = java.net.URL(url.trim())
                     require(parsed.protocol == "https" && parsed.host.isNotBlank()) { "Paste an HTTPS YouTube or direct video link." }
-                    check(!ApiKeyStore(context).get().isNullOrBlank()) { "Add your Gemini key in Settings first." }
+                check(!ApiKeyStore(context).get().isNullOrBlank()) { "Add your Gemini key in Settings first." }
                     val project = selectedProject?.takeIf { it.sourcePath == url.trim() && it.sourceUri == null }
                         ?: ProjectRecord(name = "Video from ${parsed.host}", sourcePath = url.trim(), framing = "auto", captionStyle = "clean")
                     repository.saveProject(project)
@@ -570,7 +578,7 @@ fun HookyApp(
                                 scope.launch {
                                     runCatching {
                                         if (job.kind == "studio") MakeClipsWorker.enqueue(context, repository, project, project.sourcePath,
-                                            reuseHooks = job.requestJson?.let { JSONObject(it).optJSONArray("exportJobs") } != null)
+                                    reuseHooks = job.requestJson?.let { JSONObject(it).optJSONArray("exportJobs") } != null)
                                         else MediaExportWorker.retry(context, repository, project, job)
                                     }
                                         .onFailure { exportError = it.message ?: "This export could not be retried. Its original settings are still saved." }

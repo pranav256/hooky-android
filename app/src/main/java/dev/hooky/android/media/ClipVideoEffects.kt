@@ -44,11 +44,11 @@ private class CaptionOverlay(
     private val style: String,
 ) : BitmapOverlay() {
     private var lastCue: ExportCaptionCue? = null
-    private val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, OUTPUT_HEIGHT, Bitmap.Config.ARGB_8888)
+    private val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, 360, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
     private val settings = StaticOverlaySettings.Builder()
         .setOverlayFrameAnchor(0f, 0f)
-        .setBackgroundFrameAnchor(0f, 0f)
+        .setBackgroundFrameAnchor(0f, -0.58f)
         .build()
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
@@ -73,7 +73,7 @@ private class CaptionOverlay(
         }
         val lines = wrap(cue.text.trim(), paint, OUTPUT_WIDTH * 0.84f)
         val lineHeight = paint.fontMetrics.bottom - paint.fontMetrics.top
-        val baseline = OUTPUT_HEIGHT * 0.79f - (lines.size - 1) * lineHeight / 2f
+        val baseline = bitmap.height / 2f - (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2f - (lines.size - 1) * lineHeight / 2f
         lines.forEachIndexed { index, line ->
             val fill = paint.color
             paint.style = Paint.Style.STROKE
