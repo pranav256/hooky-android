@@ -131,11 +131,11 @@ class HttpRangeDownloaderTest {
                         .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     requests += headers
                     val reply = response(headers.getValue("range"), requests.size)
-                    client.getOutputStream().use { output ->
+                    try { client.getOutputStream().use { output ->
                         output.write(("HTTP/1.1 ${reply.status} Response\r\nConnection: close\r\nContent-Length: ${reply.declaredLength}\r\n" +
                             reply.headers.entries.joinToString("") { "${it.key}: ${it.value}\r\n" } + "\r\n").toByteArray())
                         output.write(reply.body)
-                    }
+                    } } catch (_: SocketException) { /* Invalid-response tests intentionally close before consuming the body. */ }
                 }
             } catch (_: SocketException) { if (!socket.isClosed) throw AssertionError("Fixture disconnected") }
         }

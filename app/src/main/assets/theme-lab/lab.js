@@ -1,7 +1,7 @@
 'use strict';
 const themes = window.HOOKY_THEMES;
 const storage = {
-  read(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
+  read(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; /* An unavailable or damaged preference should still leave the collection usable. */ } },
   write(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { document.getElementById('choice-message').textContent = 'This browser could not save your choice. Note the direction name.'; } },
 };
 let favorites = storage.read('hooky-theme-favorites', []);
@@ -74,7 +74,9 @@ document.getElementById('choose').addEventListener('click', () => { choice = cur
 document.getElementById('next-theme').addEventListener('click', () => showTheme(themes[(themes.indexOf(current) + 1) % themes.length]));
 document.querySelectorAll('[data-screen]').forEach(button => button.addEventListener('click', () => showTheme(current, button.dataset.screen, false)));
 window.addEventListener('message', event => {
-  if (event.source !== frame.contentWindow || !['import', 'processing', 'results', 'error'].includes(event.data?.screen)) return;
+  if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
+  if (event.data?.close) { document.getElementById('back').click(); return; }
+  if (!['import', 'processing', 'results', 'error'].includes(event.data?.screen)) return;
   currentScreen = event.data.screen; updateControls(); history.replaceState(null, '', `#${current.id}/${currentScreen}`);
 });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !detail.hidden) document.getElementById('back').click(); });
