@@ -22,11 +22,12 @@ import androidx.compose.ui.unit.sp
 
 internal fun Modifier.analogPaper(): Modifier = drawWithCache {
     val step = 7.dp.toPx()
+    val paperSize = size
     val dots = buildList {
         var y = step / 2
-        while (y < size.height) {
+        while (y < paperSize.height) {
             var x = step / 2
-            while (x < size.width) { add(Offset(x, y)); x += step }
+            while (x < paperSize.width) { add(Offset(x, y)); x += step }
             y += step
         }
     }

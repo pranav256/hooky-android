@@ -1,13 +1,6 @@
 package dev.hooky.android.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
@@ -154,8 +147,19 @@ internal fun ClipEditor(
         return updatedProject to updatedHook
     }
 
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val wide = maxWidth >= 840.dp
+    val preview: @Composable (Modifier) -> Unit = { modifier ->
+        PaperPanel(modifier) {
+            PaperTag("${formatClipTime(previewHook.endMs - previewHook.startMs)} CUT")
+            ClipPreview(source, previewHook, framing, captionStyle,
+                if (wide) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(420.dp))
+            Text("Your changes appear here.", style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
+        }
+    }
+    val fields: @Composable (Modifier) -> Unit = { modifier ->
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        modifier = modifier,
         contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -163,10 +167,7 @@ internal fun ClipEditor(
             TextButton(onBack) { Text("← Back to contact sheet") }
             AnalogPageTitle("THE CUTTING TABLE", "Make it your own.", source.title)
         }
-        item { PaperPanel(Modifier.fillMaxWidth()) {
-            PaperTag("${formatClipTime(previewHook.endMs - previewHook.startMs)} CUT")
-            ClipPreview(source, previewHook, framing, captionStyle, Modifier.fillMaxWidth().height(420.dp))
-        } }
+        if (!wide) item { preview(Modifier.fillMaxWidth()) }
         item {
             OutlinedTextField(
                 value = title,
@@ -179,6 +180,7 @@ internal fun ClipEditor(
             )
         }
         item {
+            AnalogRule()
             Text("Clip timing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Times refer to the original video. Use m:ss.SSS or h:mm:ss.SSS.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Source duration: ${formatClipTime(project.durationMs)}", fontFamily = FontFamily.Monospace)
@@ -193,6 +195,7 @@ internal fun ClipEditor(
             if (clipTimingError != null) Text(clipTimingError, color = MaterialTheme.colorScheme.error)
         }
         item {
+            AnalogRule()
             Text("Framing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 EditorChoice("Crop to fill", framing == "center", canEdit, Modifier.weight(1f)) { framing = "center"; clearFeedback() }
@@ -210,9 +213,10 @@ internal fun ClipEditor(
             }
         }
         item {
+            AnalogRule()
             Text("Captions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text("Caption style", style = MaterialTheme.typography.labelLarge)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PaperPanel(Modifier.fillMaxWidth()) {
                 captionPresets.chunked(2).forEach { presets ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         presets.forEach { (style, label) ->
@@ -292,6 +296,12 @@ internal fun ClipEditor(
                     enabled = canEdit, modifier = Modifier.weight(1f))
             }
         }
+    }
+    }
+    if (wide) Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+        preview(Modifier.weight(0.85f).fillMaxHeight().padding(vertical = 16.dp))
+        fields(Modifier.weight(1.15f).fillMaxHeight())
+    } else fields(Modifier.fillMaxSize().padding(horizontal = 20.dp))
     }
 }
 

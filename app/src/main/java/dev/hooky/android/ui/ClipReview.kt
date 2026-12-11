@@ -17,8 +17,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -155,8 +153,8 @@ internal fun ClipReview(
                         ClipPreview(source, selectedHook, project.framing, project.captionStyle, Modifier.weight(1f).fillMaxWidth())
                         Text(selectedHook.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            TextButton({ showPreview = false; onEditHook(selectedHook.id) }) { Text("Edit clip") }
-                            TextButton({ onDraftExport(selectedHook) }) { Text("Render draft") }
+                            TextButton({ showPreview = false; onEditHook(selectedHook.id) }, enabled = !busy) { Text("Edit clip") }
+                            TextButton({ onDraftExport(selectedHook) }, enabled = !busy) { Text("Render draft") }
                         }
                     }
                 }

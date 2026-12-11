@@ -9,14 +9,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -478,12 +475,13 @@ fun HookyApp(
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             BoxWithConstraints(Modifier.fillMaxSize().analogPaper().statusBarsPadding()) {
             val wide = maxWidth >= 840.dp
+            val showMasthead = maxWidth >= 1040.dp
             val primaryDestinations = Destination.entries.filter { it != Destination.THEMES }
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     AnalogWordmark()
-                    if (wide) Text("THE SHORT-FORM SOCIAL CLUB\nPERSONAL EDITION / ANALOG CLUB", Modifier.weight(1f),
+                    if (showMasthead) Text("THE SHORT-FORM SOCIAL CLUB\nPERSONAL EDITION / ANALOG CLUB", Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
                     else Spacer(Modifier.weight(1f))
                     if (wide) primaryDestinations.forEach { item ->
@@ -495,7 +493,7 @@ fun HookyApp(
                     } else PaperTag("ANALOG CLUB")
                 }
                 AnalogRule(Modifier.padding(horizontal = if (wide) 32.dp else 20.dp))
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+            Column(Modifier.weight(1f).fillMaxHeight().then(if (wide) Modifier.navigationBarsPadding() else Modifier)) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 1200.dp).fillMaxSize()) {
                     when (destination) {
@@ -754,7 +752,7 @@ private fun AnalyzeFlow(
         }
         if (advanced) item {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
