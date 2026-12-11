@@ -20,6 +20,14 @@ class SourceImportException(message: String, cause: Throwable? = null) : IOExcep
 object SourceImporter {
     const val MAX_DURATION_MS = 24L * 60L * 60L * 1000L
 
+    internal suspend fun importDownloaded(context: Context, file: java.io.File, id: String, title: String): ImportedSource = withContext(Dispatchers.IO) {
+        require(file.canonicalFile.toPath().startsWith(context.filesDir.canonicalFile.toPath()))
+        val uri = Uri.fromFile(file)
+        val metadata = probeVideo(context, uri)
+        SourceImportRules.validateMetadata("mp4", metadata.durationMs, metadata.width, metadata.height, metadata.hasVideoTrack)
+        ImportedSource(id, title, uri, metadata.durationMs, metadata.width, metadata.height, file.length(), "video/mp4")
+    }
+
     suspend fun importLocal(
         context: Context,
         uri: Uri,

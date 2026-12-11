@@ -60,7 +60,7 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
         return try {
             stage("Opening video", 0.02f)
             if (project.sourceUri == null) {
-                val imported = LinkImporter.import(applicationContext, request.getString("url"), project.id) { message -> stage(message, 0.06f) }
+                val imported = LinkImporter.importLink(applicationContext, request.getString("url"), project.id) { message -> stage(message, 0.06f) }
                 project = project.copy(name = imported.title, sourceTitle = imported.title, sourceUri = imported.localUri.toString(),
                     durationMs = imported.durationMs, sourceWidth = imported.width, sourceHeight = imported.height,
                     sourceSizeBytes = imported.sizeBytes, sourceMimeType = imported.mimeType)
@@ -97,7 +97,7 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
                 MediaExportWorker.enqueueBatch(applicationContext, repository, project, hooks.map { hook ->
                     MediaExportSpec(sourceUri = requireNotNull(project.sourceUri), startMs = hook.startMs, endMs = hook.endMs,
                         framing = project.framing, cropX = hook.cropX, cropY = hook.cropY, captionStyle = project.captionStyle,
-                        captions = hook.captions.map { ExportCaptionCue(it.startMs, it.endMs, it.text) })
+                        captions = dev.hooky.android.ui.KotlinHookyDomain().visibleCaptions(hook).map { ExportCaptionCue(it.startMs, it.endMs, it.text) })
                 }).also { created ->
                     request.put("exportJobs", JSONArray(created))
                     repository.getJob(id)?.let { repository.saveJob(it.copy(requestJson = request.toString())) }
