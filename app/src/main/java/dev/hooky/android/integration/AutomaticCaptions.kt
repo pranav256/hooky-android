@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.ExportException
@@ -11,6 +12,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.AudioEncoderSettings
+import androidx.media3.transformer.Effects
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.ui.CaptionCueUi
 import dev.hooky.android.ui.decodeCues
@@ -95,7 +97,9 @@ internal class AutomaticCaptions(private val context: Context) {
             continuation.invokeOnCancellation { android.os.Handler(android.os.Looper.getMainLooper()).post { transformer.cancel() } }
             val item = MediaItem.Builder().setUri(source.localUri).setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionMs(start).setEndPositionMs(end).build()).build()
-            try { transformer.start(EditedMediaItem.Builder(item).setRemoveVideo(true).build(), file.absolutePath) }
+            val speechRate = SonicAudioProcessor().apply { setOutputSampleRateHz(16_000) }
+            val edited = EditedMediaItem.Builder(item).setRemoveVideo(true).setEffects(Effects(listOf(speechRate), emptyList())).build()
+            try { transformer.start(edited, file.absolutePath) }
             catch (error: Exception) { if (continuation.isActive) continuation.resumeWithException(error) }
         }
     }

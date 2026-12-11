@@ -41,9 +41,9 @@ internal fun StudioWelcome(
             item {
                 Text("HOOKY  /  STUDIO", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(24.dp))
-                Text("Long video.\nGreat short clips.", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge,
+                Text("Long videos.\nGreat shorts.", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold)
-                Text("Hooky finds, captions and exports your best moments.",
+                Text("Automatically find, caption and export great clips.",
                     Modifier.widthIn(max = 540.dp).padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge)
             }
@@ -64,7 +64,7 @@ internal fun StudioWelcome(
                         Text("1080 × 1920 MP4 · automatic selection · ready to share", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         Text("AI uses captions, images and audio. Video stays local.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        TextButton({ showDataDetails = !showDataDetails }) { Text(if (showDataDetails) "Hide data details" else "What gets sent?") }
+                        TextButton({ showDataDetails = !showDataDetails }) { Text(if (showDataDetails) "Hide data details" else "Data details") }
                         if (showDataDetails) Text("Gemini receives timed captions and two preview images per chosen clip. If captions are missing, audio segments are sent to prepare them. Requests use your saved Gemini key and its usage limits.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)

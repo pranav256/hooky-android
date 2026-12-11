@@ -10,7 +10,7 @@ internal fun captionPhrases(captions: List<ExportCaptionCue>): List<ExportCaptio
         val words = cue.text.trim().split(Regex("\\s+")).filter(String::isNotBlank)
         val previous = ordered.getOrNull(index - 1)
         val previousWords = previous?.text?.trim()?.split(Regex("\\s+")).orEmpty()
-        val shared = if (previous != null && previous.endMs >= cue.startMs) {
+        val shared = if (previous != null && previous.endMs > cue.startMs) {
             (minOf(previousWords.size, words.size) downTo 1).firstOrNull { size -> previousWords.takeLast(size) == words.take(size) } ?: 0
         } else 0
         val remaining = words.drop(shared).ifEmpty { words }
