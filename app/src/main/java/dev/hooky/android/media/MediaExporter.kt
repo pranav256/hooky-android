@@ -30,7 +30,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
-private const val OUTPUT_FRAME_RATE = 30.0
 private const val PROGRESS_INTERVAL_MS = 250L
 
 /** Clip-relative captions passed to the media renderer. */
@@ -298,17 +297,18 @@ internal class MediaExporter(private val context: Context) {
 
     private fun checkEncoderSupport(hasAudio: Boolean) {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-        val supportsPortrait = codecs.any { info ->
+        // Some encoders accept 1080p despite advertising stricter size alignment.
+        // Let codec initialization decide; completed exports still require the exact output format.
+        val supportsH264 = codecs.any { info ->
             if (!info.isEncoder) return@any false
             try {
-                val caps = info.getCapabilitiesForType(MimeTypes.VIDEO_H264).videoCapabilities ?: return@any false
-                caps.areSizeAndRateSupported(OUTPUT_WIDTH, OUTPUT_HEIGHT, OUTPUT_FRAME_RATE)
+                info.getCapabilitiesForType(MimeTypes.VIDEO_H264).videoCapabilities != null
             } catch (_: RuntimeException) {
                 false
             }
         }
-        check(supportsPortrait) {
-            "This device does not expose a 1080×1920 H.264 encoder."
+        check(supportsH264) {
+            "This device does not expose an H.264 video encoder."
         }
         if (hasAudio) {
             check(codecs.any { info ->
