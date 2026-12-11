@@ -4,8 +4,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.toArgb
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -13,54 +23,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal object AnalogColors {
-    val Paper = Color(0xFFFFF4CF)
-    val Card = Color(0xFFFFFAF0)
-    val Warm = Color(0xFFFFE4AB)
-    val Ink = Color(0xFF2A1810)
-    val Muted = Color(0xFF72513C)
-    val Rule = Color(0xFFA67A50)
-    val Accent = Color(0xFFA83C19)
-    val Green = Color(0xFF365D35)
-}
+private val LocalAnalogPalette = staticCompositionLocalOf { LightAnalogPalette }
+internal val AnalogColors: AnalogPalette @Composable get() = LocalAnalogPalette.current
 
-private val AnalogScheme = lightColorScheme(
-    primary = AnalogColors.Accent,
-    onPrimary = Color.White,
-    primaryContainer = AnalogColors.Warm,
-    onPrimaryContainer = AnalogColors.Ink,
-    secondary = AnalogColors.Muted,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFF4E4C8),
-    onSecondaryContainer = AnalogColors.Ink,
-    tertiary = AnalogColors.Green,
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFE3EACD),
-    onTertiaryContainer = Color(0xFF243F24),
-    background = AnalogColors.Paper,
-    onBackground = AnalogColors.Ink,
-    surface = AnalogColors.Card,
-    onSurface = AnalogColors.Ink,
-    surfaceVariant = Color(0xFFF1E5C9),
-    onSurfaceVariant = AnalogColors.Muted,
-    surfaceTint = AnalogColors.Accent,
-    surfaceBright = AnalogColors.Card,
-    surfaceDim = Color(0xFFE8DBBC),
-    surfaceContainerLowest = AnalogColors.Card,
-    surfaceContainerLow = AnalogColors.Card,
-    surfaceContainer = Color(0xFFF8EDCF),
-    surfaceContainerHigh = Color(0xFFF1E5C9),
-    surfaceContainerHighest = Color(0xFFE8DBBC),
-    outline = AnalogColors.Rule,
-    outlineVariant = Color(0xFFD9BE94),
-    error = Color(0xFF9A3025),
-    onError = Color.White,
-    errorContainer = Color(0xFFFFE1D5),
-    onErrorContainer = Color(0xFF6D221A),
-    inverseSurface = AnalogColors.Ink,
-    inverseOnSurface = AnalogColors.Card,
-    inversePrimary = AnalogColors.Warm,
-)
+private fun analogScheme(palette: AnalogPalette, dark: Boolean) =
+    (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = palette.Accent, onPrimary = palette.OnAccent,
+        primaryContainer = palette.Warm, onPrimaryContainer = palette.Ink,
+        secondary = palette.Muted, onSecondary = palette.Paper,
+        secondaryContainer = palette.Warm, onSecondaryContainer = palette.Ink,
+        tertiary = palette.Green, onTertiary = palette.Paper,
+        tertiaryContainer = palette.Warm, onTertiaryContainer = palette.Green,
+        background = palette.Paper, onBackground = palette.Ink,
+        surface = palette.Card, onSurface = palette.Ink, surfaceTint = palette.Accent,
+        surfaceVariant = palette.Warm, onSurfaceVariant = palette.Muted,
+        surfaceBright = palette.Card, surfaceDim = palette.Paper,
+        surfaceContainerLowest = palette.Paper, surfaceContainerLow = palette.Card,
+        surfaceContainer = palette.Card, surfaceContainerHigh = palette.Warm,
+        surfaceContainerHighest = palette.Warm, outline = palette.Rule, outlineVariant = palette.Rule.copy(alpha = 0.5f),
+        error = palette.Error, onError = palette.Paper,
+        errorContainer = palette.Warm, onErrorContainer = palette.Error,
+        inverseSurface = palette.Ink, inverseOnSurface = palette.Paper, inversePrimary = palette.Warm,
+    )
 
 private val AnalogType = Typography(
     displayLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 54.sp, lineHeight = 56.sp, letterSpacing = (-2).sp),
@@ -81,9 +65,22 @@ private val AnalogType = Typography(
 )
 
 @Composable
-fun HookyTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = AnalogScheme, typography = AnalogType,
+fun HookyTheme(appearance: String = "system", content: @Composable () -> Unit) {
+    val dark = when (appearance) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val palette = if (dark) DarkAnalogPalette else LightAnalogPalette
+    val activity = LocalContext.current as? ComponentActivity
+    SideEffect {
+        activity?.enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, palette.Ink.toArgb()),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(palette.Paper.toArgb())
+                else SystemBarStyle.light(palette.Paper.toArgb(), palette.Ink.toArgb()),
+        )
+    }
+    CompositionLocalProvider(LocalAnalogPalette provides palette) {
+    MaterialTheme(colorScheme = analogScheme(palette, dark), typography = AnalogType,
         shapes = Shapes(extraSmall = RoundedCornerShape(2.dp), small = RoundedCornerShape(4.dp),
             medium = RoundedCornerShape(6.dp), large = RoundedCornerShape(8.dp), extraLarge = RoundedCornerShape(12.dp)),
         content = content)
+    }
 }

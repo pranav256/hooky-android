@@ -19,8 +19,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.Alignment
+import dev.hooky.android.R
 
-internal fun Modifier.analogPaper(): Modifier = drawWithCache {
+@Composable
+internal fun Modifier.analogPaper(): Modifier {
+    val palette = AnalogColors
+    return drawWithCache {
     val step = 7.dp.toPx()
     val paperSize = size
     val dots = buildList {
@@ -32,21 +38,26 @@ internal fun Modifier.analogPaper(): Modifier = drawWithCache {
         }
     }
     onDrawBehind {
-        drawRect(AnalogColors.Paper)
-        drawPoints(dots, PointMode.Points, AnalogColors.Ink.copy(alpha = 0.10f), strokeWidth = 0.65.dp.toPx())
+        drawRect(palette.Paper)
+        drawPoints(dots, PointMode.Points, palette.Ink.copy(alpha = 0.07f), strokeWidth = 0.65.dp.toPx())
     }
+}
 }
 
 @Composable
 internal fun AnalogWordmark() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Icon(painterResource(R.drawable.ic_hooky), contentDescription = null, modifier = Modifier.size(30.dp), tint = AnalogColors.Accent)
     Text("hooky.", fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Black,
         fontSize = 34.sp, lineHeight = 42.sp, letterSpacing = (-2).sp, color = AnalogColors.Ink)
+    }
 }
 
 @Composable
 internal fun AnalogRule(modifier: Modifier = Modifier) {
+    val rule = AnalogColors.Rule
     Canvas(modifier.fillMaxWidth().height(1.dp)) {
-        drawLine(AnalogColors.Rule, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
+        drawLine(rule, Offset.Zero, Offset(size.width, 0f), strokeWidth = 1.dp.toPx(),
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())))
     }
 }
@@ -63,16 +74,17 @@ internal fun PaperPanel(modifier: Modifier = Modifier, content: @Composable Colu
 internal fun StampButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, secondary: Boolean = false,
 ) {
+    val palette = AnalogColors
     Button(onClick = onClick, enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp).drawBehind {
-            if (enabled) drawRoundRect(AnalogColors.Ink.copy(alpha = 0.22f), topLeft = Offset(3.dp.toPx(), 4.dp.toPx()),
+            if (enabled) drawRoundRect(palette.Ink.copy(alpha = 0.22f), topLeft = Offset(3.dp.toPx(), 4.dp.toPx()),
                 cornerRadius = CornerRadius(4.dp.toPx()), size = size)
         },
         shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, if (secondary) AnalogColors.Rule else AnalogColors.Accent),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (secondary) AnalogColors.Card else AnalogColors.Accent,
-            contentColor = if (secondary) AnalogColors.Ink else Color.White,
-            disabledContainerColor = Color(0xFFE9DDC5), disabledContentColor = AnalogColors.Muted),
+            contentColor = if (secondary) AnalogColors.Ink else AnalogColors.OnAccent,
+            disabledContainerColor = AnalogColors.Warm, disabledContentColor = AnalogColors.Muted),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
         Text(text, style = MaterialTheme.typography.labelLarge)
     }

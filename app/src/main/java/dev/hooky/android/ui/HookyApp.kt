@@ -89,8 +89,10 @@ fun HookyApp(
     analyzer: HookyAnalyzer? = null,
     domain: HookyDomain? = null,
 ) {
-    HookyTheme {
-        val context = LocalContext.current
+    val context = LocalContext.current
+    val appearancePreferences = remember { context.getSharedPreferences("hooky_appearance", android.content.Context.MODE_PRIVATE) }
+    var appearance by rememberSaveable { mutableStateOf(appearancePreferences.getString("mode", "system") ?: "system") }
+    HookyTheme(appearance) {
         val scope = rememberCoroutineScope()
         val projects by repository.observeProjects().collectAsState(initial = emptyList())
         val allJobs by repository.observeAllJobs().collectAsState(initial = emptyList())
@@ -599,7 +601,10 @@ fun HookyApp(
                                 }.onFailure { exportError = "Android could not open the share sheet. The saved video is still available in Movies/Hooky." }
                             },
                         )
-                        Destination.SETTINGS -> SettingsScreen(onThemes = { destination = Destination.THEMES })
+                        Destination.SETTINGS -> SettingsScreen(appearance, onAppearance = { mode ->
+                            appearance = mode
+                            appearancePreferences.edit().putString("mode", mode).apply()
+                        }, onThemes = { destination = Destination.THEMES })
                     }
                     }
                 }
@@ -888,7 +893,7 @@ private fun ExportsScreen(
 }
 
 @Composable
-private fun SettingsScreen(onThemes: () -> Unit) {
+private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit, onThemes: () -> Unit) {
     val context = LocalContext.current
     val keyStore = remember { ApiKeyStore(context) }
     var apiKey by remember { mutableStateOf(runCatching { keyStore.get().orEmpty() }.getOrDefault("")) }
@@ -911,6 +916,15 @@ private fun SettingsScreen(onThemes: () -> Unit) {
             PaperTag("ANALOG CLUB")
             Text("A little less digital.", style = MaterialTheme.typography.headlineSmall)
             Text("Warm paper. Good stories. A place for every cut.", color = AnalogColors.Muted)
+            Text("Appearance", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("system", "light", "dark").forEach { mode ->
+                    TextButton({ onAppearance(mode) }, Modifier.weight(1f).semantics { selected = appearance == mode },
+                        colors = ButtonDefaults.textButtonColors(containerColor = if (appearance == mode) AnalogColors.Warm else Color.Transparent)) {
+                        Text(mode.replaceFirstChar(Char::uppercase))
+                    }
+                }
+            }
             TextButton(onThemes) { Text("Browse the design collection ↗") }
             }
         }
