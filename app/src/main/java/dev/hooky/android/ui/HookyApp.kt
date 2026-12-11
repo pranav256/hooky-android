@@ -64,7 +64,7 @@ data class HookSuggestion(
 
 data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
 enum class AnalyzeStage { PREPARING, ANALYZING, COMPLETE }
-data class AnalyzeProgress(val stage: AnalyzeStage)
+data class AnalyzeProgress(val stage: AnalyzeStage, val message: String? = null)
 
 fun interface HookyAnalyzer {
     suspend fun analyze(
@@ -879,7 +879,7 @@ private fun EmptyState(title: String, message: String) {
     }
 }
 
-private fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray().apply {
+internal fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray().apply {
     hooks.forEach { hook ->
         put(JSONObject().apply {
             put("id", hook.id); put("title", hook.title); put("reason", hook.reason)
@@ -889,7 +889,7 @@ private fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray()
     }
 }.toString()
 
-private fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching {
+internal fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching {
     val values = JSONArray(json)
     (0 until values.length()).map { index ->
         val value = values.getJSONObject(index)
@@ -904,13 +904,13 @@ private fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching 
     }
 }.getOrDefault(emptyList())
 
-private fun encodeCues(cues: List<CaptionCueUi>): String = JSONArray().apply {
+internal fun encodeCues(cues: List<CaptionCueUi>): String = JSONArray().apply {
     cues.forEach { cue -> put(JSONObject().apply {
         put("startMs", cue.startMs); put("endMs", cue.endMs); put("text", cue.text)
     }) }
 }.toString()
 
-private fun decodeCues(json: String): List<CaptionCueUi> = runCatching {
+internal fun decodeCues(json: String): List<CaptionCueUi> = runCatching {
     val values = JSONArray(json)
     (0 until values.length()).map { index -> values.getJSONObject(index).let {
         CaptionCueUi(it.getLong("startMs"), it.getLong("endMs"), it.getString("text"))
