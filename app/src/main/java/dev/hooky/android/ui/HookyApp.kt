@@ -79,7 +79,7 @@ fun interface HookyAnalyzer {
     ): List<HookSuggestion>
 }
 
-private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings"), THEMES("Themes") }
+private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
@@ -478,7 +478,7 @@ fun HookyApp(
             BoxWithConstraints(Modifier.fillMaxSize().analogPaper().statusBarsPadding()) {
             val wide = maxWidth >= 840.dp
             val showMasthead = maxWidth >= 1040.dp
-            val primaryDestinations = Destination.entries.filter { it != Destination.THEMES }
+            val primaryDestinations = Destination.entries
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -499,7 +499,6 @@ fun HookyApp(
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.widthIn(max = 1200.dp).fillMaxSize()) {
                     when (destination) {
-                        Destination.THEMES -> ThemeGallery()
                         Destination.WORK -> WorkScreen(
                             projects = projects,
                             source = source,
@@ -604,7 +603,7 @@ fun HookyApp(
                         Destination.SETTINGS -> SettingsScreen(appearance, onAppearance = { mode ->
                             appearance = mode
                             appearancePreferences.edit().putString("mode", mode).apply()
-                        }, onThemes = { destination = Destination.THEMES })
+                        })
                     }
                     }
                 }
@@ -893,7 +892,7 @@ private fun ExportsScreen(
 }
 
 @Composable
-private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit, onThemes: () -> Unit) {
+private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
     val context = LocalContext.current
     val keyStore = remember { ApiKeyStore(context) }
     var apiKey by remember { mutableStateOf(runCatching { keyStore.get().orEmpty() }.getOrDefault("")) }
@@ -925,7 +924,6 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit, o
                     }
                 }
             }
-            TextButton(onThemes) { Text("Browse the design collection ↗") }
             }
         }
         item {
