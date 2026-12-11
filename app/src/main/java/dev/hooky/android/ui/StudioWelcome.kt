@@ -43,7 +43,7 @@ internal fun StudioWelcome(
                 Spacer(Modifier.height(24.dp))
                 Text("Long video.\nGreat short clips.", style = if (wide) MaterialTheme.typography.displayMedium else MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Bold)
-                Text("Add a video. Hooky finds, captions and exports the best moments.",
+                Text("Hooky finds, captions and exports your best moments.",
                     Modifier.widthIn(max = 540.dp).padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyLarge)
             }
@@ -60,9 +60,9 @@ internal fun StudioWelcome(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             HorizontalDivider(Modifier.weight(1f)); Text("or", color = MaterialTheme.colorScheme.onSurfaceVariant); HorizontalDivider(Modifier.weight(1f))
                         }
-                        OutlinedButton(onImport, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Choose a video from this device") }
+                        OutlinedButton(onImport, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Choose video") }
                         Text("1080 × 1920 MP4 · automatic selection · ready to share", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        Text("AI uses captions, preview images and audio when needed. Original video stays local.",
+                        Text("AI uses captions, images and audio. Video stays local.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         TextButton({ showDataDetails = !showDataDetails }) { Text(if (showDataDetails) "Hide data details" else "What gets sent?") }
                         if (showDataDetails) Text("Gemini receives timed captions and two preview images per chosen clip. If captions are missing, audio segments are sent to prepare them. Requests use your saved Gemini key and its usage limits.",
