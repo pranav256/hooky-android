@@ -34,7 +34,7 @@ internal fun clipVideoEffects(
     }
     add(Presentation.createForWidthAndHeight(OUTPUT_WIDTH, OUTPUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT))
     if (captionStyle != "none" && captions.isNotEmpty()) {
-        add(OverlayEffect(listOf(CaptionOverlay(captions, captionStyle))))
+        add(OverlayEffect(listOf(CaptionOverlay(captionPhrases(captions), captionStyle))))
     }
 }
 
@@ -53,7 +53,7 @@ private class CaptionOverlay(
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val timeMs = presentationTimeUs / 1_000L
-        val cue = captions.firstOrNull { timeMs >= it.startMs && timeMs < it.endMs }
+        val cue = captions.lastOrNull { timeMs >= it.startMs && timeMs < it.endMs }
         if (cue == lastCue) return bitmap
         lastCue = cue
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
@@ -69,12 +69,19 @@ private class CaptionOverlay(
             textSize = captionSize(this@CaptionOverlay.style)
             typeface = if (this@CaptionOverlay.style == "clean" || this@CaptionOverlay.style == "minimal") Typeface.DEFAULT else Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
-            setShadowLayer(10f, 0f, 4f, Color.BLACK)
+            setShadowLayer(6f, 0f, 3f, Color.BLACK)
         }
         val lines = wrap(cue.text.trim(), paint, OUTPUT_WIDTH * 0.84f)
         val lineHeight = paint.fontMetrics.bottom - paint.fontMetrics.top
-        val baseline = OUTPUT_HEIGHT * 0.76f - (lines.size - 1) * lineHeight / 2f
+        val baseline = OUTPUT_HEIGHT * 0.79f - (lines.size - 1) * lineHeight / 2f
         lines.forEachIndexed { index, line ->
+            val fill = paint.color
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 5f
+            paint.color = Color.BLACK
+            canvas.drawText(line, OUTPUT_WIDTH / 2f, baseline + index * lineHeight, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = fill
             canvas.drawText(line, OUTPUT_WIDTH / 2f, baseline + index * lineHeight, paint)
         }
     }

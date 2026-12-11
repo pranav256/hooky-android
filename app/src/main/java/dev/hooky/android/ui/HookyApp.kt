@@ -457,9 +457,29 @@ fun HookyApp(
         }
 
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+            val wide = maxWidth >= 840.dp
+            Row(Modifier.fillMaxSize()) {
+            if (wide) Surface(color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.width(152.dp).fillMaxHeight().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("HOOKY", Modifier.padding(horizontal = 14.dp, vertical = 16.dp), fontWeight = FontWeight.Black,
+                        style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Destination.entries.forEach { item ->
+                        FilledTonalButton(onClick = { destination = item }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .semantics { selected = destination == item },
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (destination == item) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                contentColor = if (destination == item) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) { Text(item.title) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text("YOUR VIDEO.\nYOUR STUDIO.", Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    Box(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
+                    Box(Modifier.widthIn(max = 1200.dp).fillMaxSize()) {
                     when (destination) {
                         Destination.WORK -> WorkScreen(
                             projects = projects,
@@ -557,6 +577,7 @@ fun HookyApp(
                     }
                     }
                 }
+                if (!wide) {
                 HorizontalDivider()
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -571,6 +592,9 @@ fun HookyApp(
                         }
                     }
                 }
+                }
+            }
+            }
             }
         }
     }

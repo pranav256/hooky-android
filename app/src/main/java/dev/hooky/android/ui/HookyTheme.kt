@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.Color
 
 private val EmberScheme = darkColorScheme(
     primary = Color(0xFFF05024),
+    primaryContainer = Color(0xFF3D241D),
+    onPrimaryContainer = Color(0xFFFFC1A9),
     onPrimary = Color(0xFF2B0A02),
     background = Color(0xFF1C1C1C),
     onBackground = Color(0xFFF5F5F5),

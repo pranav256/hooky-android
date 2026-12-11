@@ -160,6 +160,7 @@ internal fun ClipReview(
                 }
                 itemsIndexed(hooks, key = { _, hook -> hook.id }) { index, hook ->
                     ReviewClipRow(
+                        sourceUri = source.localUri.toString(),
                         hook = hook,
                         number = index + 1,
                         wide = wide,
@@ -222,6 +223,7 @@ private fun ReviewExportButton(hooks: List<HookSuggestion>, busy: Boolean, onExp
 
 @Composable
 private fun ReviewClipRow(
+    sourceUri: String,
     hook: HookSuggestion,
     number: Int,
     wide: Boolean,
@@ -247,9 +249,11 @@ private fun ReviewClipRow(
                 }
             }
             if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                SourceThumbnail(sourceUri, hook.startMs, Modifier.width(160.dp).height(90.dp))
                 ReviewClipTiming(hook, Modifier.width(172.dp))
                 ReviewClipCopy(hook, Modifier.weight(1f))
             } else {
+                SourceThumbnail(sourceUri, hook.startMs, Modifier.fillMaxWidth().height(148.dp))
                 ReviewClipTiming(hook)
                 ReviewClipCopy(hook)
             }
