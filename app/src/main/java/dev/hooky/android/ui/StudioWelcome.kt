@@ -43,10 +43,10 @@ internal fun StudioWelcome(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val introduction: @Composable (Modifier) -> Unit = { modifier ->
                     Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        PaperTag("THE SHORT-FORM SOCIAL CLUB")
-                        Text("Less scrolling.\nMore story.", style = if (wide) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displayMedium)
-                        Text("One video. A roll of good moments.", color = AnalogColors.Muted, style = MaterialTheme.typography.bodyLarge)
-                        Text("Hooky finds, captions and exports your clips.\nYou keep the good stuff.", color = AnalogColors.Muted)
+                        PaperTag("FOR THE BITS WORTH REPLAYING")
+                        Text("LONG\nSTORY.\nSHORT.", style = if (wide) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displayMedium)
+                        Text("Your video has a good side.", style = MaterialTheme.typography.titleLarge)
+                        Text("Hooky finds, captions and exports the good bits.\nAutomatic picks. Your final call.", color = AnalogColors.Muted)
                         if (wide) projects.firstOrNull { it.sourceUri != null }?.let { project ->
                             SourceThumbnail(project.sourceUri, project.durationMs / 3, Modifier.fillMaxWidth().height(160.dp))
                         }
@@ -54,7 +54,7 @@ internal fun StudioWelcome(
                 }
                 val form: @Composable (Modifier) -> Unit = { modifier ->
                     PaperPanel(modifier) {
-                        Text("Start a new roll", style = MaterialTheme.typography.titleLarge)
+                        Text("FIND THE\nGOOD STUFF.", style = MaterialTheme.typography.headlineMedium)
                         OutlinedTextField(link, { link = it }, label = { Text("YouTube or video link") },
                             placeholder = { Text("https://…") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(4.dp))
                         StampButton(if (busy) "Making clips…" else "Make clips →", { onLink(link) }, Modifier.fillMaxWidth(), enabled = link.isNotBlank() && !busy)
@@ -90,7 +90,7 @@ internal fun StudioWelcome(
                         AnalogRule()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Your contact sheet", style = MaterialTheme.typography.headlineMedium)
+                                Text("THE GOOD BITS.", style = MaterialTheme.typography.headlineMedium)
                                 Text("${projects.size} saved ${if (projects.size == 1) "roll" else "rolls"}", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
                             }
                             TextButton(onExports) { Text("View exports ↗") }
@@ -107,7 +107,7 @@ internal fun StudioWelcome(
                                 val clips = remember(project.hooksJson) { decodeSuggestions(project.hooksJson).size }
                                 Text(if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · $clips clips", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text("Open roll ↗", color = AnalogColors.Accent, style = MaterialTheme.typography.labelLarge)
+                            Text("Make the cut yours ↗", color = AnalogColors.Accent, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

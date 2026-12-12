@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -15,8 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +27,7 @@ import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.storage.ProjectRecord
 
 private data class CaptionDraft(val id: Long, val start: String, val end: String, val text: String)
+private enum class EditorPanel(val label: String) { CLIP("Clip"), CAPTIONS("Captions"), FRAMING("Framing") }
 
 private val captionPresets = listOf(
     "gold" to "Gold",
@@ -70,6 +74,7 @@ internal fun ClipEditor(
     var nextCaptionId by remember(project.id, hook.id) { mutableStateOf(hook.captions.size.toLong()) }
     var editError by remember(project.id, hook.id) { mutableStateOf<String?>(null) }
     var saveMessage by remember(project.id, hook.id) { mutableStateOf<String?>(null) }
+    var panel by rememberSaveable(project.id, hook.id) { mutableStateOf(EditorPanel.CLIP) }
     val canEdit = domainAvailable && domain != null
     val sourceEnd = project.durationMs.coerceAtLeast(1L)
     val parsedStart = parseClipTime(start)
@@ -151,10 +156,12 @@ internal fun ClipEditor(
     val wide = maxWidth >= 840.dp
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         PaperPanel(modifier) {
-            PaperTag("${formatClipTime(previewHook.endMs - previewHook.startMs)} CUT")
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("THIS IS THE BIT.", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
+                PaperTag("${formatClipTime(previewHook.endMs - previewHook.startMs)} CUT")
+            }
             ClipPreview(source, previewHook, framing, captionStyle,
-                if (wide) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(420.dp))
-            Text("Your changes appear here.", style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
+                Modifier.fillMaxWidth().weight(1f))
         }
     }
     val fields: @Composable (Modifier) -> Unit = { modifier ->
@@ -164,10 +171,11 @@ internal fun ClipEditor(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            TextButton(onBack) { Text("← Back to contact sheet") }
-            AnalogPageTitle("THE CUTTING TABLE", "Make it your own.", source.title)
+            TextButton(onBack) { Text("← Back to moments") }
+            AnalogPageTitle("YOUR VIDEO. YOUR FINAL CALL.", "MAKE\nTHE CUT.", source.title)
+            if (wide) EditorPanelDock(panel, { panel = it }, vertical = false)
         }
-        if (!wide) item { preview(Modifier.fillMaxWidth()) }
+        if (panel == EditorPanel.CLIP) {
         item {
             OutlinedTextField(
                 value = title,
@@ -194,6 +202,8 @@ internal fun ClipEditor(
                 (parsedStart ?: hook.startMs).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd)
             if (clipTimingError != null) Text(clipTimingError, color = MaterialTheme.colorScheme.error)
         }
+        }
+        if (panel == EditorPanel.FRAMING) {
         item {
             AnalogRule()
             Text("Framing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -212,6 +222,8 @@ internal fun ClipEditor(
                 TextButton({ cropX = 0.5f; cropY = 0.5f; clearFeedback() }, enabled = canEdit) { Text("Center crop") }
             }
         }
+        }
+        if (panel == EditorPanel.CAPTIONS) {
         item {
             AnalogRule()
             Text("Captions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -275,6 +287,7 @@ internal fun ClipEditor(
                 }
             }, enabled = canEdit, modifier = Modifier.fillMaxWidth()) { Text("Add caption") }
         }
+        }
         item {
             if (!canEdit) Text("Editing and export are unavailable in this build.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (editError != null) Text(editError!!, color = MaterialTheme.colorScheme.error)
@@ -299,10 +312,32 @@ internal fun ClipEditor(
     }
     }
     if (wide) Row(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-        preview(Modifier.weight(0.85f).fillMaxHeight().padding(vertical = 16.dp))
-        fields(Modifier.weight(1.15f).fillMaxHeight())
-    } else fields(Modifier.fillMaxSize().padding(horizontal = 20.dp))
+        fields(Modifier.weight(1f).fillMaxHeight())
+        preview(Modifier.weight(1.1f).fillMaxHeight().padding(vertical = 16.dp))
+    } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Box(Modifier.fillMaxWidth().height(maxHeight.times(0.46f).coerceAtMost(440.dp))) {
+            preview(Modifier.fillMaxSize().padding(top = 12.dp, end = 12.dp, bottom = 8.dp))
+            Surface(Modifier.align(Alignment.CenterEnd), color = AnalogColors.Paper, border = androidx.compose.foundation.BorderStroke(2.dp, AnalogColors.Ink)) {
+                EditorPanelDock(panel, { panel = it }, vertical = true)
+            }
+        }
+        fields(Modifier.fillMaxWidth().weight(1f))
     }
+    }
+}
+
+@Composable
+private fun EditorPanelDock(panel: EditorPanel, onPanel: (EditorPanel) -> Unit, vertical: Boolean) {
+    val choice: @Composable (EditorPanel, Modifier) -> Unit = { item, modifier ->
+        TextButton({ onPanel(item) }, modifier.heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                containerColor = if (panel == item) AnalogColors.Accent else AnalogColors.Paper,
+                contentColor = if (panel == item) AnalogColors.OnAccent else AnalogColors.Ink,
+            )) { Text(item.label, style = MaterialTheme.typography.labelMedium) }
+    }
+    if (vertical) Column(Modifier.padding(3.dp)) { EditorPanel.values().forEach { choice(it, Modifier.widthIn(min = 76.dp)) } }
+    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { EditorPanel.values().forEach { choice(it, Modifier.weight(1f)) } }
 }
 
 private fun timingError(startMs: Long?, endMs: Long?, sourceDurationMs: Long): String? = when {

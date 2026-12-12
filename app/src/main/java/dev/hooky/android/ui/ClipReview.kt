@@ -45,7 +45,7 @@ internal fun ClipReview(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    AnalogPageTitle("TODAY’S GOOD STUFF", "Your contact sheet.",
+                    AnalogPageTitle("AUTO PICKS. YOUR FINAL CALL.", "THE GOOD BITS.",
                         "${hooks.size} ${if (hooks.size == 1) "moment" else "moments"} from this roll.", Modifier.weight(1f))
                     PaperTag("${hooks.size.toString().padStart(2, '0')}\nCUTS")
                 }
