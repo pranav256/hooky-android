@@ -483,7 +483,7 @@ fun HookyApp(
                 Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     AnalogWordmark()
-                    if (showMasthead) Text("THE SHORT-FORM SOCIAL CLUB\nPERSONAL EDITION / ANALOG CLUB", Modifier.weight(1f),
+                    if (showMasthead) Text("GOOD BITS. BIG ENERGY.\nPERSONAL EDITION / CUT CLUB", Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
                     else Spacer(Modifier.weight(1f))
                     if (wide) primaryDestinations.forEach { item ->
@@ -492,7 +492,7 @@ fun HookyApp(
                             colors = ButtonDefaults.textButtonColors(
                                 containerColor = if (destination == item) AnalogColors.Warm else Color.Transparent,
                                 contentColor = if (destination == item) AnalogColors.Accent else AnalogColors.Muted)) { Text(item.title) }
-                    } else PaperTag("ANALOG CLUB")
+                    } else PaperTag("CUT CLUB")
                 }
                 AnalogRule(Modifier.padding(horizontal = if (wide) 32.dp else 20.dp))
             Column(Modifier.weight(1f).fillMaxHeight().then(if (wide) Modifier.navigationBarsPadding() else Modifier)) {
@@ -912,7 +912,7 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
         }
         item {
             PaperPanel(Modifier.fillMaxWidth()) {
-            PaperTag("ANALOG CLUB")
+            PaperTag("CUT CLUB")
             Text("A little less digital.", style = MaterialTheme.typography.headlineSmall)
             Text("Warm paper. Good stories. A place for every cut.", color = AnalogColors.Muted)
             Text("Appearance", style = MaterialTheme.typography.labelLarge)

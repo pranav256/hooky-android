@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.storage.ProjectRecord
@@ -154,6 +156,7 @@ internal fun ClipEditor(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = maxWidth >= 840.dp
+    val phonePreviewHeight = maxHeight.times(0.46f).coerceAtMost(440.dp)
     val preview: @Composable (Modifier) -> Unit = { modifier ->
         PaperPanel(modifier) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -315,7 +318,7 @@ internal fun ClipEditor(
         fields(Modifier.weight(1f).fillMaxHeight())
         preview(Modifier.weight(1.1f).fillMaxHeight().padding(vertical = 16.dp))
     } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Box(Modifier.fillMaxWidth().height(maxHeight.times(0.46f).coerceAtMost(440.dp))) {
+        Box(Modifier.fillMaxWidth().height(phonePreviewHeight)) {
             preview(Modifier.fillMaxSize().padding(top = 12.dp, end = 12.dp, bottom = 8.dp))
             Surface(Modifier.align(Alignment.CenterEnd), color = AnalogColors.Paper, border = androidx.compose.foundation.BorderStroke(2.dp, AnalogColors.Ink)) {
                 EditorPanelDock(panel, { panel = it }, vertical = true)
@@ -329,7 +332,7 @@ internal fun ClipEditor(
 @Composable
 private fun EditorPanelDock(panel: EditorPanel, onPanel: (EditorPanel) -> Unit, vertical: Boolean) {
     val choice: @Composable (EditorPanel, Modifier) -> Unit = { item, modifier ->
-        TextButton({ onPanel(item) }, modifier.heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
+        TextButton({ onPanel(item) }, modifier.heightIn(min = 48.dp).semantics { selected = panel == item }, shape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                 containerColor = if (panel == item) AnalogColors.Accent else AnalogColors.Paper,
