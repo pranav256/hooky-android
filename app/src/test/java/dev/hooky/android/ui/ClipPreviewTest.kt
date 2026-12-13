@@ -6,6 +6,31 @@ import org.junit.Test
 
 class ClipPreviewTest {
     @Test
+    fun trimmingOverlappingCaptionsShowsTheSameTextBeforeAndAfterSave() {
+        val draft = HookSuggestion(
+            "clip", "Title", "", 1500, 2000,
+            listOf(CaptionCueUi(0, 3000, "One"), CaptionCueUi(1000, 4000, "Two")),
+        )
+        val saved = draft.copy(captions = captionsInRange(draft.captions, draft.startMs, draft.endMs))
+        assertEquals(listOf(ExportCaptionCue(0, 500, "One\nTwo")), previewCaptionCues(saved))
+        assertEquals(previewCaptionCues(saved), previewCaptionCues(draft))
+    }
+
+    @Test
+    fun previewIgnoresBlankDraftsAndRepeatedTextWhenTrimCollapsesTimings() {
+        val draft = HookSuggestion(
+            "clip", "Title", "", 1500, 2000,
+            listOf(
+                CaptionCueUi(0, 3000, "One"),
+                CaptionCueUi(500, 2500, " "),
+                CaptionCueUi(1000, 4000, "Two"),
+                CaptionCueUi(1250, 2500, "One"),
+            ),
+        )
+        assertEquals(listOf(ExportCaptionCue(0, 500, "One\nTwo")), previewCaptionCues(draft))
+    }
+
+    @Test
     fun previewConvertsSourceTimesAndClipsCaptionsAtBothTrimBoundaries() {
         val hook = HookSuggestion(
             id = "preview",
