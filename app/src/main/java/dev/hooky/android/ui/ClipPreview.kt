@@ -74,9 +74,10 @@ internal fun ClipPreview(
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val durationMs = hook.endMs - hook.startMs
-    val selectedRange = hook.startMs to hook.endMs
-    val effects = remember(source.width, source.height, hook, framing, captionStyle) {
-        PreviewEffects(source.width, source.height, framing, hook.cropX, hook.cropY, captionStyle, previewCaptionCues(hook))
+    val selectedRange = remember(hook.startMs, hook.endMs) { hook.startMs to hook.endMs }
+    val captions = remember(selectedRange, hook.captions) { previewCaptionCues(hook) }
+    val effects = remember(source.width, source.height, hook.cropX, hook.cropY, framing, captionStyle, captions) {
+        PreviewEffects(source.width, source.height, framing, hook.cropX, hook.cropY, captionStyle, captions)
     }
     val player = remember(source.localUri, hook.id) {
         ExoPlayer.Builder(context).build().apply {
@@ -97,6 +98,7 @@ internal fun ClipPreview(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { playing = playWhenReady }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+                // Seek the same item when looping so effect timestamps restart with the captions.
                 if (playbackState == Player.STATE_ENDED && player.playWhenReady) player.seekTo(0L)
             }
             override fun onPlayerError(error: PlaybackException) { failed = true; buffering = false }
@@ -224,13 +226,11 @@ internal fun ClipPreview(
 }
 
 // Media3 effects start their timeline at the beginning of the clipped item.
-// Seek the same item when looping so effect timestamps restart with the captions.
-internal fun previewCaptionCues(hook: HookSuggestion): List<ExportCaptionCue> = hook.captions.mapNotNull { cue ->
-    val start = maxOf(hook.startMs, cue.startMs)
-    val end = minOf(hook.endMs, cue.endMs)
-    if (start < end && cue.text.isNotBlank()) {
-        ExportCaptionCue(start - hook.startMs, end - hook.startMs, cue.text)
-    } else null
+internal fun previewCaptionCues(hook: HookSuggestion): List<ExportCaptionCue> {
+    val cues = hook.captions.filterNot { it.text.isBlank() }
+    return captionsInRange(cues, hook.startMs, hook.endMs).map { cue ->
+        ExportCaptionCue(cue.startMs - hook.startMs, cue.endMs - hook.startMs, cue.text)
+    }
 }
 
 private data class PreviewEffects(
