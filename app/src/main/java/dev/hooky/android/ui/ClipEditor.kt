@@ -28,7 +28,11 @@ import androidx.compose.ui.unit.dp
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.storage.ProjectRecord
 
-private data class CaptionDraft(val id: Long, val start: String, val end: String, val text: String)
+private data class CaptionDraft(val id: Long, val start: String, val end: String, val text: String) {
+    val startMs = parseClipTime(start)
+    val endMs = parseClipTime(end)
+    val cue = if (startMs != null && endMs != null) CaptionCueUi(startMs, endMs, text) else null
+}
 private enum class EditorPanel(val label: String) { CLIP("Clip"), CAPTIONS("Captions"), FRAMING("Framing") }
 
 private val captionPresets = listOf(
@@ -79,22 +83,20 @@ internal fun ClipEditor(
     var panel by rememberSaveable(project.id, hook.id) { mutableStateOf(EditorPanel.CLIP) }
     val canEdit = domainAvailable && domain != null
     val sourceEnd = project.durationMs.coerceAtLeast(1L)
-    val parsedStart = parseClipTime(start)
-    val parsedEnd = parseClipTime(end)
+    val parsedStart = remember(start) { parseClipTime(start) }
+    val parsedEnd = remember(end) { parseClipTime(end) }
     val clipTimingError = timingError(parsedStart, parsedEnd, project.durationMs)
+    val cues = remember(captions, project.durationMs) {
+        captions.mapNotNull { draft ->
+            if (timingError(draft.startMs, draft.endMs, project.durationMs) == null) draft.cue else null
+        }.sortedBy { it.startMs }
+    }
     val previewHook = hook.copy(
-        title = title,
         startMs = if (clipTimingError == null) parsedStart!! else hook.startMs,
         endMs = if (clipTimingError == null) parsedEnd!! else hook.endMs,
         cropX = cropX,
         cropY = cropY,
-        captions = captions.mapNotNull { cue ->
-            val cueStart = parseClipTime(cue.start)
-            val cueEnd = parseClipTime(cue.end)
-            if (timingError(cueStart, cueEnd, project.durationMs) == null) {
-                CaptionCueUi(cueStart!!, cueEnd!!, cue.text)
-            } else null
-        }.sortedBy { it.startMs },
+        captions = cues,
     )
 
     fun clearFeedback() {
@@ -121,10 +123,8 @@ internal fun ClipEditor(
             editError = clipTimingError
             return null
         }
-        val cues = captions.mapIndexed { index, cue ->
-            val cueStart = parseClipTime(cue.start)
-            val cueEnd = parseClipTime(cue.end)
-            val cueError = timingError(cueStart, cueEnd, project.durationMs)
+        captions.forEachIndexed { index, cue ->
+            val cueError = timingError(cue.startMs, cue.endMs, project.durationMs)
             if (cueError != null) {
                 editError = "Caption ${index + 1}: $cueError"
                 return null
@@ -133,15 +133,10 @@ internal fun ClipEditor(
                 editError = "Caption ${index + 1}: keep the text non-empty and under 1,000 characters."
                 return null
             }
-            CaptionCueUi(cueStart!!, cueEnd!!, cue.text)
-        }.sortedBy { it.startMs }
-        val updatedHook = hook.copy(
+        }
+        val updatedHook = previewHook.copy(
             title = title,
-            startMs = parsedStart!!,
-            endMs = parsedEnd!!,
-            cropX = cropX,
-            cropY = cropY,
-            captions = captionsInRange(cues, parsedStart, parsedEnd),
+            captions = captionsInRange(cues, previewHook.startMs, previewHook.endMs),
         )
         val updatedProject = project.copy(framing = framing, cropX = cropX, cropY = cropY, captionStyle = captionStyle)
         val validation = bridge.validateClip(updatedHook, project.durationMs)
@@ -197,11 +192,11 @@ internal fun ClipEditor(
             Text("Source duration: ${formatClipTime(project.durationMs)}", fontFamily = FontFamily.Monospace)
         }
         item {
-            ClipTimeField("Clip start", start, { start = it; clearFeedback() }, canEdit,
+            ClipTimeField("Clip start", start, parsedStart, { start = it; clearFeedback() }, canEdit,
                 0L, ((parsedEnd ?: hook.endMs) - 1L).coerceIn(0L, sourceEnd - 1L))
         }
         item {
-            ClipTimeField("Clip end", end, { end = it; clearFeedback() }, canEdit,
+            ClipTimeField("Clip end", end, parsedEnd, { end = it; clearFeedback() }, canEdit,
                 (parsedStart ?: hook.startMs).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd)
             if (clipTimingError != null) Text(clipTimingError, color = MaterialTheme.colorScheme.error)
         }
@@ -262,11 +257,11 @@ internal fun ClipEditor(
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ClipTimeField("Caption start", cue.start, { updateCaption(index, cue.copy(start = it)) }, canEdit,
-                    0L, ((parseClipTime(cue.end) ?: sourceEnd) - 1L).coerceIn(0L, sourceEnd - 1L), fineOnly = true)
-                ClipTimeField("Caption end", cue.end, { updateCaption(index, cue.copy(end = it)) }, canEdit,
-                    (parseClipTime(cue.start) ?: 0L).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd, fineOnly = true)
-                val cueError = timingError(parseClipTime(cue.start), parseClipTime(cue.end), project.durationMs)
+                ClipTimeField("Caption start", cue.start, cue.startMs, { updateCaption(index, cue.copy(start = it)) }, canEdit,
+                    0L, ((cue.endMs ?: sourceEnd) - 1L).coerceIn(0L, sourceEnd - 1L), fineOnly = true)
+                ClipTimeField("Caption end", cue.end, cue.endMs, { updateCaption(index, cue.copy(end = it)) }, canEdit,
+                    (cue.startMs ?: 0L).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd, fineOnly = true)
+                val cueError = timingError(cue.startMs, cue.endMs, project.durationMs)
                 if (cueError != null) Text(cueError, color = MaterialTheme.colorScheme.error)
                 TextButton({ captions = captions.filterNot { it.id == cue.id }; clearFeedback() }, enabled = canEdit) { Text("Remove caption ${index + 1}") }
             }
@@ -278,9 +273,8 @@ internal fun ClipEditor(
                 if (clipTimingError != null || clipStart == null || clipEnd == null) {
                     editError = "Set valid clip timing before adding a caption."
                 } else {
-                    val lastEnd = captions.mapNotNull { parseClipTime(it.end) }.maxOrNull() ?: clipStart
-                    val cueStart = lastEnd.coerceAtLeast(clipStart)
-                    if (cueStart >= clipEnd) {
+                    val cueStart = nextCaptionStartMs(cues, clipStart, clipEnd)
+                    if (cueStart == null) {
                         editError = "Shorten or remove the last caption to make space for another."
                     } else {
                         val cueEnd = shiftClipTime(cueStart, 2_000L, cueStart, clipEnd)
@@ -354,6 +348,7 @@ private fun timingError(startMs: Long?, endMs: Long?, sourceDurationMs: Long): S
 private fun ClipTimeField(
     label: String,
     value: String,
+    valueMs: Long?,
     onValueChange: (String) -> Unit,
     enabled: Boolean,
     minimumMs: Long,
@@ -362,14 +357,14 @@ private fun ClipTimeField(
 ) {
     Column {
         OutlinedTextField(value, onValueChange, label = { Text(label) }, enabled = enabled,
-            singleLine = true, isError = parseClipTime(value) == null, modifier = Modifier.fillMaxWidth())
+            singleLine = true, isError = valueMs == null, modifier = Modifier.fillMaxWidth())
         val steps = if (fineOnly) listOf(-100L to "−0.1 s", 100L to "+0.1 s") else listOf(
             -1_000L to "−1 s", -100L to "−0.1 s", 100L to "+0.1 s", 1_000L to "+1 s",
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             steps.forEach { (delta, text) ->
                 TextButton(onClick = {
-                    onValueChange(formatClipTime(shiftClipTime(parseClipTime(value) ?: minimumMs, delta, minimumMs, maximumMs)))
+                    onValueChange(formatClipTime(shiftClipTime(valueMs ?: minimumMs, delta, minimumMs, maximumMs)))
                 }, enabled = enabled, modifier = Modifier.weight(1f)) { Text(text) }
             }
         }
