@@ -12,12 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.Alignment
 import dev.hooky.android.R
 
 @Composable
@@ -27,11 +23,10 @@ internal fun Modifier.analogPaper(): Modifier {
 
 @Composable
 internal fun AnalogWordmark() {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    Icon(painterResource(R.drawable.ic_hooky), contentDescription = null, modifier = Modifier.size(30.dp), tint = AnalogColors.Ink)
-    Text("hooky.", fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black,
-        fontSize = 34.sp, lineHeight = 42.sp, letterSpacing = (-2).sp, color = AnalogColors.Ink)
-    }
+    Icon(
+        painterResource(R.drawable.ic_hooky_wordmark), contentDescription = "Hooky",
+        modifier = Modifier.size(149.dp, 32.dp), tint = AnalogColors.Ink,
+    )
 }
 
 @Composable

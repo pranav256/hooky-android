@@ -15,6 +15,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.hooky.android.HookyApplication
+import dev.hooky.android.R
 import dev.hooky.android.media.ExportCaptionCue
 import dev.hooky.android.media.MediaExportSpec
 import dev.hooky.android.media.MediaExportWorker
@@ -131,7 +132,7 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
     private fun notification(title: String, message: String): ForegroundInfo {
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel("hooky_studio", "Making clips", NotificationManager.IMPORTANCE_LOW))
-        val notification = NotificationCompat.Builder(applicationContext, "hooky_studio").setSmallIcon(android.R.drawable.stat_sys_upload)
+        val notification = NotificationCompat.Builder(applicationContext, "hooky_studio").setSmallIcon(R.drawable.ic_hooky)
             .setContentTitle(title).setContentText(message).setOngoing(true).setProgress(0, 0, true).build()
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(4108, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else ForegroundInfo(4108, notification)

@@ -22,6 +22,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.hooky.android.HookyApplication
+import dev.hooky.android.R
 import dev.hooky.android.storage.HookyRepository
 import dev.hooky.android.storage.JobRecord
 import dev.hooky.android.storage.ProjectRecord
@@ -317,7 +318,7 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.ic_hooky)
             .setContentTitle(projectName.ifBlank { "Hooky export" })
             .setContentText("Exporting video · ${percent.coerceIn(0, 100)}%")
             .setProgress(100, percent.coerceIn(0, 100), false)
