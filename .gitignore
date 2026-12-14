@@ -14,3 +14,5 @@ keystore.properties
 *.apk
 *.aab
 captures/
+/tablet-*.png
+/work.xml

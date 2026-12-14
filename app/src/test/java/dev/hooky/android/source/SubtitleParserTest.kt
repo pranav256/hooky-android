@@ -27,12 +27,12 @@ class SubtitleParserTest {
             Language: en
 
             00:00:01.000 --> 00:00:03.000 align:start position:0%
-             
+            ${" "}
             &gt;&gt; Our<00:00:01.100><c> audience</c>
 
             00:00:03.000 --> 00:00:03.010
-             
-             
+            ${" "}
+            ${" "}
 
             00:00:03.010 --> 00:00:04.000
             Our audience
