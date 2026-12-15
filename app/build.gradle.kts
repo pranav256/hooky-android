@@ -22,6 +22,8 @@ android {
 
     buildTypes {
         release {
+            // Keep the public app separate from existing debug installs and their local projects.
+            applicationIdSuffix = ".studio"
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

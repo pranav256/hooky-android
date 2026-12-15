@@ -2,6 +2,10 @@
 
 A standalone Android video studio written in Kotlin and Jetpack Compose.
 
+**[Download Hooky 1.0.0 for Android](https://github.com/pranav256/hooky-android/releases/download/v1.0.0/Hooky-1.0.0.apk)** · [Release notes and SHA-256](https://github.com/pranav256/hooky-android/releases/tag/v1.0.0)
+
+On Android 6.0 or newer, open the APK and follow the installation prompts. If Android asks, allow installation from the browser or file manager you used. The signed app (`dev.hooky.android.studio`) installs alongside development builds (`dev.hooky.android`). Each has its own projects and settings. Keep your development build installed to access its data.
+
 Choose a local video, or paste a public YouTube/direct HTTPS video link and tap **Make clips**. Hooky prepares missing captions from audio, scans overlapping transcript sections, ranks non-overlapping moments across the full source, checks two preview images per chosen clip for framing, and queues exports. Existing captions and completed analysis stages are reused when retrying. A focus prompt and subtitle file are optional under Advanced options.
 
 Review suggested ranges against the local video, trim with precise timecodes, position a portrait crop or fit the original frame, and edit timed captions. The portrait preview and exported video share their crop and caption effects. Tablets use a navigation rail; phones use bottom navigation.
@@ -26,6 +30,8 @@ On Windows:
 
 Use `./gradlew` on Linux/macOS. Gradle builds the Kotlin app and runs the JVM tests; CI assembles the debug APK and runs the same tests.
 
+To build the release from source, check out the release tag and run `./gradlew :app:assembleRelease`. The unsigned APK is in `app/build/outputs/apk/release/`. Sign your own builds with your own Android signing key.
+
 Run `:app:connectedDebugAndroidTest` on a disposable test device. For an emulator with existing projects and keys, install the app and test APK using `adb -s <serial> install -r` and invoke Android instrumentation directly, preserving app data instead of letting a test runner uninstall the app. Storage regressions use isolated test databases/preferences.
 
 ## Platform boundary
@@ -34,4 +40,4 @@ Kotlin owns clip/project validation, subtitle parsing and structured Gemini anal
 
 Media bytes are never stored in Room. Schema migrations preserve projects and export history. Caption selection grounds ranges and text; sampled images inform a static crop, not a full audiovisual review or speaker tracking. Review results locally. AI analysis requires provider availability; export speed and codec support depend on the device. The requested 1080×1920 H.264 bitrate is 12 Mbps and AAC is 192 kbps; encoding cannot recover detail absent from the source. Speed improvements and new workflow quality need measurement on a physical device.
 
-YouTube extraction uses NewPipeExtractor v0.27.1 (GPL-3.0). Hooky's existing MIT notice covers its original source; it does not replace dependency licenses. A combined app distribution must satisfy the extractor's GPL terms, including corresponding source and notices. This development build is not a public release. See the bundled third-party notices and upstream source at https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1.
+The combined app is distributed under [GPLv3](app/src/main/assets/third-party/NewPipe-LICENSE.txt). Hooky's original code retains its [MIT license](LICENSE). See the [third-party notices](app/src/main/assets/third-party/NOTICE.txt). The signed APK, matching Hooky source and unmodified [NewPipeExtractor v0.27.1](https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1) source are available together on the [release page](https://github.com/pranav256/hooky-android/releases/tag/v1.0.0).

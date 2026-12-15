@@ -3,5 +3,6 @@ Source: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1
 License: GNU General Public License version 3 (see NewPipe-LICENSE.txt).
 The extractor is used unmodified. Hooky's integration code is maintained by Hooky contributors.
 The original Hooky MIT notice does not replace the licenses of linked dependencies.
-A combined app distribution must comply with the applicable GPL terms and provide corresponding source.
+The combined app is distributed under GPLv3. Source and build instructions:
+https://github.com/pranav256/hooky-android/releases/tag/v1.0.0
 This software is supplied without warranty; see the applicable license text.
