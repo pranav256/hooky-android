@@ -41,11 +41,20 @@ internal fun clipVideoEffects(
 @UnstableApi
 private class CaptionOverlay(
     private val captions: List<ExportCaptionCue>,
-    private val style: String,
+    preset: String,
 ) : BitmapOverlay() {
     private var lastCue: ExportCaptionCue? = null
     private val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, 360, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = captionColor(preset)
+        textSize = captionSize(preset)
+        typeface = if (preset == "clean" || preset == "minimal") Typeface.DEFAULT else Typeface.DEFAULT_BOLD
+        textAlign = Paint.Align.CENTER
+        strokeWidth = 5f
+        setShadowLayer(6f, 0f, 3f, Color.BLACK)
+    }
+    private val metrics = paint.fontMetrics
     private val settings = StaticOverlaySettings.Builder()
         .setOverlayFrameAnchor(0f, 0f)
         .setBackgroundFrameAnchor(0f, -0.58f)
@@ -53,7 +62,7 @@ private class CaptionOverlay(
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val timeMs = presentationTimeUs / 1_000L
-        val cue = captions.lastOrNull { timeMs >= it.startMs && timeMs < it.endMs }
+        val cue = captions.phraseAt(timeMs)
         if (cue == lastCue) return bitmap
         lastCue = cue
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
@@ -64,20 +73,12 @@ private class CaptionOverlay(
     override fun getOverlaySettings(presentationTimeUs: Long) = settings
 
     private fun drawCaption(cue: ExportCaptionCue) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = captionColor(this@CaptionOverlay.style)
-            textSize = captionSize(this@CaptionOverlay.style)
-            typeface = if (this@CaptionOverlay.style == "clean" || this@CaptionOverlay.style == "minimal") Typeface.DEFAULT else Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
-            setShadowLayer(6f, 0f, 3f, Color.BLACK)
-        }
-        val lines = wrap(cue.text.trim(), paint, OUTPUT_WIDTH * 0.84f)
-        val lineHeight = paint.fontMetrics.bottom - paint.fontMetrics.top
-        val baseline = bitmap.height / 2f - (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2f - (lines.size - 1) * lineHeight / 2f
+        val lines = wrap(cue.text)
+        val lineHeight = metrics.bottom - metrics.top
+        val baseline = bitmap.height / 2f - (metrics.ascent + metrics.descent) / 2f - (lines.size - 1) * lineHeight / 2f
         lines.forEachIndexed { index, line ->
             val fill = paint.color
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 5f
             paint.color = Color.BLACK
             canvas.drawText(line, OUTPUT_WIDTH / 2f, baseline + index * lineHeight, paint)
             paint.style = Paint.Style.FILL
@@ -86,19 +87,19 @@ private class CaptionOverlay(
         }
     }
 
-    private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {
+    private fun wrap(text: String): List<String> {
         val result = mutableListOf<String>()
         var line = ""
-        text.split(Regex("\\s+")).forEach { word ->
+        text.split(' ').forEach { word ->
             val candidate = if (line.isEmpty()) word else "$line $word"
-            if (paint.measureText(candidate) <= maxWidth || line.isEmpty()) line = candidate
+            if (line.isEmpty() || paint.measureText(candidate) <= OUTPUT_WIDTH * 0.84f) line = candidate
             else {
                 result += line
                 line = word
             }
         }
-        if (line.isNotEmpty()) result += line
-        return result.ifEmpty { listOf("") }
+        result += line
+        return result
     }
 
     private fun captionColor(style: String): Int = when (style) {

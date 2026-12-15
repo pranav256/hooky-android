@@ -19,7 +19,4 @@ interface JobDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(job: JobRecord)
-
-    @Query("DELETE FROM jobs WHERE id = :id")
-    suspend fun delete(id: String)
 }

@@ -1,63 +1,32 @@
 package dev.hooky.android.ui
 
+import dev.hooky.android.media.ExportCaptionCue
+import dev.hooky.android.media.MediaExportSpec
 import dev.hooky.android.storage.ProjectRecord
 
-/** Clip validation and editing rules used by the Android studio. */
-interface HookyDomain {
-    fun validateClip(clip: HookSuggestion, sourceDurationMs: Long): String?
-    fun editTitle(clip: HookSuggestion, title: String, sourceDurationMs: Long): HookSuggestion?
-    fun editTiming(clip: HookSuggestion, startMs: Long, endMs: Long, sourceDurationMs: Long): HookSuggestion?
-    fun editCrop(clip: HookSuggestion, cropX: Float, cropY: Float, sourceDurationMs: Long): HookSuggestion?
-    fun editCaption(clip: HookSuggestion, cueIndex: Int, text: String, sourceDurationMs: Long): HookSuggestion?
-    fun visibleCaptions(clip: HookSuggestion): List<CaptionCueUi>
-    fun validateProject(project: ProjectRecord, clips: List<HookSuggestion>): String?
-}
+internal object HookyDomain {
+    private const val MIN_SOURCE_DURATION_MS = 3_000L
+    private const val MAX_CAPTIONS = 200
+    private const val MAX_TITLE_LENGTH = 100
+    private const val MAX_CAPTION_LENGTH = 1_000
 
-class KotlinHookyDomain : HookyDomain {
-    override fun validateClip(clip: HookSuggestion, sourceDurationMs: Long): String? =
+    fun validateClip(clip: HookSuggestion, sourceDurationMs: Long): String? =
         clip.validationError(sourceDurationMs)
 
-    override fun editTitle(
-        clip: HookSuggestion,
-        title: String,
-        sourceDurationMs: Long,
-    ): HookSuggestion? = clip.copy(title = title.trim()).takeIfValid(sourceDurationMs)
+    fun exportSpec(project: ProjectRecord, clip: HookSuggestion) = MediaExportSpec(
+        sourceUri = requireNotNull(project.sourceUri) { "This project no longer has its local source video." },
+        startMs = clip.startMs,
+        endMs = clip.endMs,
+        framing = project.framing,
+        cropX = clip.cropX,
+        cropY = clip.cropY,
+        captionStyle = project.captionStyle,
+        captions = clip.captions.map { cue ->
+            ExportCaptionCue(cue.startMs - clip.startMs, cue.endMs - clip.startMs, cue.text)
+        },
+    )
 
-    override fun editTiming(
-        clip: HookSuggestion,
-        startMs: Long,
-        endMs: Long,
-        sourceDurationMs: Long,
-    ): HookSuggestion? = clip.copy(startMs = startMs, endMs = endMs).takeIfValid(sourceDurationMs)
-
-    override fun editCrop(
-        clip: HookSuggestion,
-        cropX: Float,
-        cropY: Float,
-        sourceDurationMs: Long,
-    ): HookSuggestion? = clip.copy(cropX = cropX, cropY = cropY).takeIfValid(sourceDurationMs)
-
-    override fun editCaption(
-        clip: HookSuggestion,
-        cueIndex: Int,
-        text: String,
-        sourceDurationMs: Long,
-    ): HookSuggestion? {
-        if (clip.captions.getOrNull(cueIndex) == null) return null
-        val edited = clip.copy(captions = clip.captions.toMutableList().apply {
-            this[cueIndex] = this[cueIndex].copy(text = text.trim())
-        })
-        return edited.takeIfValid(sourceDurationMs)
-    }
-
-    override fun visibleCaptions(clip: HookSuggestion): List<CaptionCueUi> =
-        clip.captions.mapNotNull { cue ->
-            val start = maxOf(clip.startMs, cue.startMs)
-            val end = minOf(clip.endMs, cue.endMs)
-            if (start < end) cue.copy(startMs = start - clip.startMs, endMs = end - clip.startMs) else null
-        }
-
-    override fun validateProject(project: ProjectRecord, clips: List<HookSuggestion>): String? {
+    fun validateProject(project: ProjectRecord, clips: List<HookSuggestion>): String? {
         if (!project.id.isValidDomainText() || project.name.trim().isEmpty() || '\u0000' in project.name) {
             return "project id and name are required"
         }
@@ -72,9 +41,6 @@ class KotlinHookyDomain : HookyDomain {
         }
         return null
     }
-
-    private fun HookSuggestion.takeIfValid(sourceDurationMs: Long): HookSuggestion? =
-        takeIf { it.validationError(sourceDurationMs) == null }
 
     private fun HookSuggestion.validationError(sourceDurationMs: Long): String? {
         if (sourceDurationMs < MIN_SOURCE_DURATION_MS) return "source video must be at least 3 seconds"
@@ -107,11 +73,4 @@ class KotlinHookyDomain : HookyDomain {
         isNotBlank() && codePointCount(0, length) <= MAX_TITLE_LENGTH && '\u0000' !in this
 
     private fun Float.isValidCrop(): Boolean = isFinite() && this in 0f..1f
-
-    private companion object {
-        const val MIN_SOURCE_DURATION_MS = 3_000L
-        const val MAX_CAPTIONS = 200
-        const val MAX_TITLE_LENGTH = 100
-        const val MAX_CAPTION_LENGTH = 1_000
-    }
 }

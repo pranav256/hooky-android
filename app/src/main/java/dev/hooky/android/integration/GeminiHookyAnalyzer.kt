@@ -11,7 +11,6 @@ import dev.hooky.android.ui.AnalyzeProgress
 import dev.hooky.android.ui.AnalyzeStage
 import dev.hooky.android.ui.CaptionCueUi
 import dev.hooky.android.ui.HookSuggestion
-import dev.hooky.android.ui.HookyAnalyzer
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -56,12 +55,12 @@ private const val REQUEST_TIMEOUT_MS = 3 * 60 * 1000
 class GeminiHookyAnalyzer(
     context: Context,
     private val model: String? = null,
-) : HookyAnalyzer {
+) {
     private val settings = AnalysisSettings(context)
     private val appContext = context.applicationContext
     private val activeConnection = AtomicReference<HttpURLConnection?>(null)
 
-    override suspend fun analyze(
+    suspend fun analyze(
         source: ImportedSource,
         apiKey: String,
         topic: String,

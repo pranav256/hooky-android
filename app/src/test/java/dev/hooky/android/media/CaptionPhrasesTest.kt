@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CaptionPhrasesTest {
+    @Test fun seeksRespectGapsAndExclusiveEnds() {
+        val cues = captionPhrases(listOf(ExportCaptionCue(200, 500, "later"), ExportCaptionCue(10, 100, "first")))
+        assertEquals("later", cues.phraseAt(200)?.text)
+        assertNull(cues.phraseAt(100))
+        assertEquals("first", cues.phraseAt(99)?.text)
+        assertNull(cues.phraseAt(500))
+        assertNull(emptyList<ExportCaptionCue>().phraseAt(0))
+    }
+
     @Test fun phrasesPreserveWordsAndStayWithinCueTiming() {
         val text = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
         val phrases = captionPhrases(listOf(ExportCaptionCue(1000, 7000, text)))

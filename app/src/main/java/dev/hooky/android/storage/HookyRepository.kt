@@ -25,6 +25,4 @@ class HookyRepository(
     suspend fun saveJob(job: JobRecord) {
         jobs.upsert(job.copy(updatedAt = System.currentTimeMillis()))
     }
-
-    suspend fun deleteJob(id: String) = jobs.delete(id)
 }

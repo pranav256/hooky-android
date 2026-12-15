@@ -51,14 +51,11 @@ internal fun ClipEditor(
     project: ProjectRecord,
     source: ImportedSource,
     hook: HookSuggestion,
-    domain: HookyDomain?,
-    domainAvailable: Boolean,
     exportError: String?,
     onBack: () -> Unit,
-    onUpdate: (HookSuggestion) -> Unit,
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
-    onSave: ((ProjectRecord, HookSuggestion) -> Unit)? = null,
-    onDraftExport: ((ProjectRecord, HookSuggestion) -> Unit)? = null,
+    onSave: (ProjectRecord, HookSuggestion) -> Unit,
+    onDraftExport: (ProjectRecord, HookSuggestion) -> Unit,
 ) {
     var title by remember(project.id, hook.id) { mutableStateOf(hook.title) }
     var start by remember(project.id, hook.id) { mutableStateOf(formatClipTime(hook.startMs)) }
@@ -81,7 +78,6 @@ internal fun ClipEditor(
     var editError by remember(project.id, hook.id) { mutableStateOf<String?>(null) }
     var saveMessage by remember(project.id, hook.id) { mutableStateOf<String?>(null) }
     var panel by rememberSaveable(project.id, hook.id) { mutableStateOf(EditorPanel.CLIP) }
-    val canEdit = domainAvailable && domain != null
     val sourceEnd = project.durationMs.coerceAtLeast(1L)
     val parsedStart = remember(start) { parseClipTime(start) }
     val parsedEnd = remember(end) { parseClipTime(end) }
@@ -110,11 +106,6 @@ internal fun ClipEditor(
     }
 
     fun commitFields(): Pair<ProjectRecord, HookSuggestion>? {
-        val bridge = domain
-        if (bridge == null || !domainAvailable) {
-            editError = "Clip editing is unavailable in this build."
-            return null
-        }
         if (title.isBlank() || title.length > 100) {
             editError = "Keep the hook title non-empty and at most 100 characters."
             return null
@@ -139,8 +130,7 @@ internal fun ClipEditor(
             captions = captionsInRange(cues, previewHook.startMs, previewHook.endMs),
         )
         val updatedProject = project.copy(framing = framing, cropX = cropX, cropY = cropY, captionStyle = captionStyle)
-        val validation = bridge.validateClip(updatedHook, project.durationMs)
-            ?: bridge.validateProject(updatedProject, listOf(updatedHook))
+        val validation = HookyDomain.validateProject(updatedProject, listOf(updatedHook))
         if (validation != null) {
             editError = validation
             return null
@@ -180,7 +170,6 @@ internal fun ClipEditor(
                 onValueChange = { title = it; clearFeedback() },
                 label = { Text("Hook title") },
                 singleLine = true,
-                enabled = canEdit,
                 isError = title.isBlank() || title.length > 100,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -192,11 +181,11 @@ internal fun ClipEditor(
             Text("Source duration: ${formatClipTime(project.durationMs)}", fontFamily = FontFamily.Monospace)
         }
         item {
-            ClipTimeField("Clip start", start, parsedStart, { start = it; clearFeedback() }, canEdit,
+            ClipTimeField("Clip start", start, parsedStart, { start = it; clearFeedback() },
                 0L, ((parsedEnd ?: hook.endMs) - 1L).coerceIn(0L, sourceEnd - 1L))
         }
         item {
-            ClipTimeField("Clip end", end, parsedEnd, { end = it; clearFeedback() }, canEdit,
+            ClipTimeField("Clip end", end, parsedEnd, { end = it; clearFeedback() },
                 (parsedStart ?: hook.startMs).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd)
             if (clipTimingError != null) Text(clipTimingError, color = MaterialTheme.colorScheme.error)
         }
@@ -206,18 +195,18 @@ internal fun ClipEditor(
             AnalogRule()
             Text("Framing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                EditorChoice("Crop to fill", framing == "center", canEdit, Modifier.weight(1f)) { framing = "center"; clearFeedback() }
-                EditorChoice("Fit whole video", framing == "fit", canEdit, Modifier.weight(1f)) { framing = "fit"; clearFeedback() }
+                EditorChoice("Crop to fill", framing == "center", Modifier.weight(1f)) { framing = "center"; clearFeedback() }
+                EditorChoice("Fit whole video", framing == "fit", Modifier.weight(1f)) { framing = "fit"; clearFeedback() }
             }
             if (framing == "fit") Text("Keeps the whole frame inside the portrait output.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (framing == "center") {
             item {
                 Text("Horizontal crop position", style = MaterialTheme.typography.labelLarge)
-                Slider(cropX, { cropX = it; clearFeedback() }, valueRange = 0f..1f, enabled = canEdit)
+                Slider(cropX, { cropX = it; clearFeedback() }, valueRange = 0f..1f)
                 Text("Vertical crop position", style = MaterialTheme.typography.labelLarge)
-                Slider(cropY, { cropY = it; clearFeedback() }, valueRange = 0f..1f, enabled = canEdit)
-                TextButton({ cropX = 0.5f; cropY = 0.5f; clearFeedback() }, enabled = canEdit) { Text("Center crop") }
+                Slider(cropY, { cropY = it; clearFeedback() }, valueRange = 0f..1f)
+                TextButton({ cropX = 0.5f; cropY = 0.5f; clearFeedback() }) { Text("Center crop") }
             }
         }
         }
@@ -230,7 +219,7 @@ internal fun ClipEditor(
                 captionPresets.chunked(2).forEach { presets ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         presets.forEach { (style, label) ->
-                            EditorChoice(label, selectedCaptionStyle == style, canEdit, Modifier.weight(1f)) {
+                            EditorChoice(label, selectedCaptionStyle == style, Modifier.weight(1f)) {
                                 captionStyle = style
                                 clearFeedback()
                             }
@@ -251,19 +240,18 @@ internal fun ClipEditor(
                     value = cue.text,
                     onValueChange = { updateCaption(index, cue.copy(text = it)) },
                     label = { Text("Caption text") },
-                    enabled = canEdit,
                     isError = cue.text.isBlank() || cue.text.length > 1_000,
                     minLines = 1,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ClipTimeField("Caption start", cue.start, cue.startMs, { updateCaption(index, cue.copy(start = it)) }, canEdit,
+                ClipTimeField("Caption start", cue.start, cue.startMs, { updateCaption(index, cue.copy(start = it)) },
                     0L, ((cue.endMs ?: sourceEnd) - 1L).coerceIn(0L, sourceEnd - 1L), fineOnly = true)
-                ClipTimeField("Caption end", cue.end, cue.endMs, { updateCaption(index, cue.copy(end = it)) }, canEdit,
+                ClipTimeField("Caption end", cue.end, cue.endMs, { updateCaption(index, cue.copy(end = it)) },
                     (cue.startMs ?: 0L).coerceIn(0L, sourceEnd - 1L) + 1L, sourceEnd, fineOnly = true)
                 val cueError = timingError(cue.startMs, cue.endMs, project.durationMs)
                 if (cueError != null) Text(cueError, color = MaterialTheme.colorScheme.error)
-                TextButton({ captions = captions.filterNot { it.id == cue.id }; clearFeedback() }, enabled = canEdit) { Text("Remove caption ${index + 1}") }
+                TextButton({ captions = captions.filterNot { it.id == cue.id }; clearFeedback() }) { Text("Remove caption ${index + 1}") }
             }
         }
         item {
@@ -282,28 +270,25 @@ internal fun ClipEditor(
                         clearFeedback()
                     }
                 }
-            }, enabled = canEdit, modifier = Modifier.fillMaxWidth()) { Text("Add caption") }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Add caption") }
         }
         }
         item {
-            if (!canEdit) Text("Editing and export are unavailable in this build.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (editError != null) Text(editError!!, color = MaterialTheme.colorScheme.error)
             if (exportError != null) Text(exportError, color = MaterialTheme.colorScheme.error)
             if (saveMessage != null) Text(saveMessage!!, color = MaterialTheme.colorScheme.primary)
-            if (onDraftExport != null) {
-                OutlinedButton(onClick = {
-                    commitFields()?.let { (updatedProject, updatedHook) -> onDraftExport(updatedProject, updatedHook) }
-                }, enabled = canEdit, modifier = Modifier.fillMaxWidth()) { Text("10-second preview") }
-            }
+            OutlinedButton(onClick = {
+                commitFields()?.let { (updatedProject, updatedHook) -> onDraftExport(updatedProject, updatedHook) }
+            }, modifier = Modifier.fillMaxWidth()) { Text("10-second preview") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = {
                     commitFields()?.let { (updatedProject, updatedHook) ->
-                        if (onSave != null) onSave(updatedProject, updatedHook) else onUpdate(updatedHook)
+                        onSave(updatedProject, updatedHook)
                         saveMessage = "Draft updated."
                     }
-                }, enabled = canEdit, modifier = Modifier.weight(1f)) { Text("Save draft") }
+                }, modifier = Modifier.weight(1f)) { Text("Save draft") }
                 StampButton("Export clip →", { commitFields()?.let { (updatedProject, updatedHook) -> onExport(updatedProject, updatedHook) } },
-                    enabled = canEdit, modifier = Modifier.weight(1f))
+                    modifier = Modifier.weight(1f))
             }
         }
     }
@@ -350,13 +335,12 @@ private fun ClipTimeField(
     value: String,
     valueMs: Long?,
     onValueChange: (String) -> Unit,
-    enabled: Boolean,
     minimumMs: Long,
     maximumMs: Long,
     fineOnly: Boolean = false,
 ) {
     Column {
-        OutlinedTextField(value, onValueChange, label = { Text(label) }, enabled = enabled,
+        OutlinedTextField(value, onValueChange, label = { Text(label) },
             singleLine = true, isError = valueMs == null, modifier = Modifier.fillMaxWidth())
         val steps = if (fineOnly) listOf(-100L to "−0.1 s", 100L to "+0.1 s") else listOf(
             -1_000L to "−1 s", -100L to "−0.1 s", 100L to "+0.1 s", 1_000L to "+1 s",
@@ -365,14 +349,14 @@ private fun ClipTimeField(
             steps.forEach { (delta, text) ->
                 TextButton(onClick = {
                     onValueChange(formatClipTime(shiftClipTime(valueMs ?: minimumMs, delta, minimumMs, maximumMs)))
-                }, enabled = enabled, modifier = Modifier.weight(1f)) { Text(text) }
+                }, modifier = Modifier.weight(1f)) { Text(text) }
             }
         }
     }
 }
 
 @Composable
-private fun EditorChoice(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    if (selected) Button(onClick, enabled = enabled, modifier = modifier) { Text(label) }
-    else OutlinedButton(onClick, enabled = enabled, modifier = modifier) { Text(label) }
+private fun EditorChoice(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    if (selected) Button(onClick, modifier = modifier) { Text(label) }
+    else OutlinedButton(onClick, modifier = modifier) { Text(label) }
 }

@@ -30,7 +30,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.hooky.android.media.ExportCaptionCue
 import dev.hooky.android.media.MediaExportSpec
 import dev.hooky.android.media.MediaExportWorker
 import dev.hooky.android.source.ImportedSource
@@ -51,7 +50,6 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicBoolean
 
 data class HookSuggestion(
     val id: String,
@@ -68,34 +66,19 @@ data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
 enum class AnalyzeStage { PREPARING, ANALYZING, COMPLETE }
 data class AnalyzeProgress(val stage: AnalyzeStage, val message: String? = null)
 
-fun interface HookyAnalyzer {
-    suspend fun analyze(
-        source: ImportedSource,
-        apiKey: String,
-        topic: String,
-        sourceCaptions: List<CaptionCueUi>,
-        cancellation: AtomicBoolean,
-        onProgress: (AnalyzeProgress) -> Unit,
-    ): List<HookSuggestion>
-}
-
 private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-fun HookyApp(
-    repository: HookyRepository,
-    analyzer: HookyAnalyzer? = null,
-    domain: HookyDomain? = null,
-) {
+fun HookyApp(repository: HookyRepository) {
     val context = LocalContext.current
     val appearancePreferences = remember { context.getSharedPreferences("hooky_appearance", android.content.Context.MODE_PRIVATE) }
     var appearance by rememberSaveable { mutableStateOf(appearancePreferences.getString("mode", "system") ?: "system") }
     HookyTheme(appearance) {
         val scope = rememberCoroutineScope()
-        val projects by repository.observeProjects().collectAsState(initial = emptyList())
-        val allJobs by repository.observeAllJobs().collectAsState(initial = emptyList())
+        val projects by remember(repository) { repository.observeProjects() }.collectAsState(initial = emptyList())
+        val allJobs by remember(repository) { repository.observeAllJobs() }.collectAsState(initial = emptyList())
         var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
         var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
         var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -105,12 +88,10 @@ fun HookyApp(
         var selectedId by remember { mutableStateOf<String?>(null) }
         var importError by remember { mutableStateOf<String?>(null) }
         var analysisError by remember { mutableStateOf<String?>(null) }
-        var analysisWarning by remember { mutableStateOf<String?>(null) }
         var importing by remember { mutableStateOf(false) }
         var analyzing by remember { mutableStateOf(false) }
         var progress by remember { mutableStateOf<AnalyzeProgress?>(null) }
         var analysisJob by remember { mutableStateOf<Job?>(null) }
-        var analysisCancellation by remember { mutableStateOf<AtomicBoolean?>(null) }
         var exportError by remember { mutableStateOf<String?>(null) }
         var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
         var pendingExport by remember { mutableStateOf<Pair<ProjectRecord, List<MediaExportSpec>>?>(null) }
@@ -119,7 +100,7 @@ fun HookyApp(
         var captionImportProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var reanalysisTopic by remember { mutableStateOf<String?>(null) }
         var topicSaveJob by remember { mutableStateOf<Job?>(null) }
-        val studioJob = allJobs.filter { it.kind == "studio" && it.projectId == selectedProjectId }.maxByOrNull { it.createdAt }
+        val studioJob = allJobs.firstOrNull { it.kind == "studio" && it.projectId == selectedProjectId }
         val studioBusy = studioJob?.status in setOf("queued", "running")
         var completedStudioId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -167,7 +148,6 @@ fun HookyApp(
 
         fun openProject(project: ProjectRecord) {
             topicSaveJob?.cancel()
-            analysisCancellation?.set(true)
             analysisJob?.cancel()
             analyzing = false
             selectedProjectId = project.id
@@ -215,14 +195,11 @@ fun HookyApp(
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             topicSaveJob?.cancel()
-            analysisCancellation?.set(true)
             analysisJob?.cancel()
             scope.launch {
                 importing = true
                 importError = null
                 analysisError = null
-                analysisCancellation?.set(true)
-                analysisJob?.cancel()
                 runCatching { SourceImporter.importLocal(context, uri) }
                     .onSuccess { imported ->
                         source = imported
@@ -275,10 +252,9 @@ fun HookyApp(
                             .map { CaptionCueUi(it.startMs, it.endMs, it.text) }
                     }
                     val latest = selectedProject?.takeIf { it.id == projectId } ?: return@launch
-                    val bridge = domain ?: throw IllegalStateException("Caption validation is unavailable in this build.")
                     val updated = hooks.map { hook ->
                         hook.copy(captions = captionsInRange(cues, hook.startMs, hook.endMs)).also { clip ->
-                            bridge.validateClip(clip, latest.durationMs)?.let { throw IllegalArgumentException(it) }
+                            HookyDomain.validateClip(clip, latest.durationMs)?.let { throw IllegalArgumentException(it) }
                         }
                     }
                     hooks = updated
@@ -300,45 +276,14 @@ fun HookyApp(
         }
 
         fun createExportSpec(project: ProjectRecord, hook: HookSuggestion): MediaExportSpec? {
-            val bridge = domain
-            when {
-                bridge == null -> {
-                    exportError = "Clip validation is unavailable in this build."
-                    return null
-                }
-                else -> {
-                    val validation = bridge.validateClip(hook, project.durationMs)
-                    if (validation != null) {
-                        exportError = validation
-                        return null
-                    }
-                    val projectError = bridge.validateProject(project, listOf(hook))
-                    if (projectError != null) {
-                        exportError = projectError
-                        return null
-                    }
-                    val uri = project.sourceUri?.let(Uri::parse)
-                    if (uri == null) {
-                        exportError = "This project no longer has its local source video."
-                        return null
-                    }
-                    val captions = bridge.visibleCaptions(hook).map { ExportCaptionCue(it.startMs, it.endMs, it.text) }
-                    return runCatching {
-                        MediaExportSpec.fromClip(
-                            sourceUri = uri,
-                            startMs = hook.startMs,
-                            endMs = hook.endMs,
-                            framing = project.framing,
-                            cropX = hook.cropX,
-                            cropY = hook.cropY,
-                            captionStyle = project.captionStyle,
-                            captions = captions,
-                        )
-                    }.getOrElse {
-                        exportError = it.message ?: "This clip cannot be exported yet."
-                        null
-                    }
-                }
+            val validation = HookyDomain.validateProject(project, listOf(hook))
+            if (validation != null) {
+                exportError = validation
+                return null
+            }
+            return runCatching { HookyDomain.exportSpec(project, hook) }.getOrElse {
+                exportError = it.message ?: "This clip cannot be exported yet."
+                null
             }
         }
 
@@ -385,7 +330,6 @@ fun HookyApp(
         fun startAnalysis(topic: String) {
             if (analyzing || importing || exportQueueing) return
             val current = source
-            val bridge = analyzer
             val key = runCatching { ApiKeyStore(context).get().orEmpty() }
                 .getOrElse {
                     analysisError = "The saved provider key could not be read. Save it again in Settings."
@@ -394,18 +338,14 @@ fun HookyApp(
             when {
                 current == null -> analysisError = "Import a video first."
                 key.isBlank() -> analysisError = "Add your provider API key in Settings before analyzing."
-                bridge == null -> analysisError = "Video analysis is unavailable in this build."
                 else -> {
                     val updatedProject = (selectedProject ?: return).copy(topic = topic.trim())
                     selectedProject = updatedProject
-                    scope.launch { repository.saveProject(updatedProject) }
                     topicSaveJob?.cancel()
-                    analysisCancellation?.set(true)
                     analysisJob?.cancel()
                     analysisJob = scope.launch {
                         analyzing = true
                         analysisError = null
-                        analysisWarning = null
                         progress = AnalyzeProgress(AnalyzeStage.PREPARING)
                         try {
                             repository.saveProject(updatedProject)
@@ -449,9 +389,9 @@ fun HookyApp(
                 reason = "Manual clip", startMs = 0L, endMs = minOf(30_000L, project.durationMs),
                 captions = captionsInRange(decodeCues(project.sourceCaptionsJson), 0L, minOf(30_000L, project.durationMs)),
             )
-            val validation = domain?.validateClip(clip, project.durationMs)
-            if (domain == null || validation != null) {
-                importError = validation ?: "Clip editing is unavailable in this build."
+            val validation = HookyDomain.validateClip(clip, project.durationMs)
+            if (validation != null) {
+                importError = validation
                 return
             }
             hooks = hooks + clip
@@ -505,7 +445,6 @@ fun HookyApp(
                             project = selectedProject,
                             importError = importError,
                             analysisError = analysisError,
-                            analysisWarning = analysisWarning,
                             exportError = exportError,
                             importing = importing,
                             analyzing = analyzing,
@@ -527,8 +466,6 @@ fun HookyApp(
                             hooks = hooks,
                             selectedId = selectedId,
                             stage = workStage,
-                            analyzerAvailable = analyzer != null,
-                            domainAvailable = domain != null,
                             onImport = { picker.launch(arrayOf("video/*")) },
                             onImportCaptions = ::importSubtitles,
                             onCreateClip = ::addManualClip,
@@ -549,7 +486,6 @@ fun HookyApp(
                             onTopicChanged = ::persistTopic,
                             onCancelAnalysis = {
                                 studioJob?.let { scope.launch { MakeClipsWorker.cancel(context, it.id) } }
-                                analysisCancellation?.set(true)
                                 analysisJob?.cancel()
                                 analyzing = false
                             },
@@ -557,11 +493,6 @@ fun HookyApp(
                             onShowAnalyze = { workStage = WorkStage.ANALYZE },
                             onEditSelected = { workStage = WorkStage.EDIT },
                             onBackToReview = { workStage = WorkStage.REVIEW },
-                            domain = domain,
-                            onUpdateHook = { updated ->
-                                hooks = hooks.map { if (it.id == updated.id) updated else it }
-                                selectedProject?.let { persist(it, hooks, selectedId) }
-                            },
                             onSaveProject = { project, updatedHooks -> persist(project, updatedHooks, selectedId) },
                             onExport = { project, hook ->
                                 val updatedHooks = hooks.map { if (it.id == hook.id) hook else it }
@@ -572,7 +503,7 @@ fun HookyApp(
                         Destination.PROJECTS -> ProjectsScreen(projects, ::openProject, { project -> scope.launch { repository.deleteProject(project.id) } })
                         Destination.EXPORTS -> ExportsScreen(
                             projects = projects,
-                            repository = repository,
+                            allJobs = allJobs,
                             error = exportError,
                             notificationMessage = if (notificationPermissionDenied) "Notifications are off. Export progress is still available here; change notification access in Android Settings if you want background alerts." else null,
                             onClearError = { exportError = null },
@@ -635,9 +566,8 @@ fun HookyApp(
 @Composable
 private fun WorkScreen(
     projects: List<ProjectRecord>, source: ImportedSource?, project: ProjectRecord?, importError: String?, analysisError: String?,
-    analysisWarning: String?,
     exportError: String?, importing: Boolean, analyzing: Boolean, progress: AnalyzeProgress?, hooks: List<HookSuggestion>,
-    selectedId: String?, stage: WorkStage, analyzerAvailable: Boolean, domainAvailable: Boolean,
+    selectedId: String?, stage: WorkStage,
     busy: Boolean, captionNotice: String?, onImportCaptions: () -> Unit, onCreateClip: () -> Unit,
     onDeleteClip: (String) -> Unit, onBatchExport: (List<HookSuggestion>) -> Unit,
     onDraftExport: (ProjectRecord, HookSuggestion) -> Unit,
@@ -645,7 +575,7 @@ private fun WorkScreen(
     onTopicChanged: (String) -> Unit,
     onCancelAnalysis: () -> Unit, onSelectHook: (String) -> Unit, onShowAnalyze: () -> Unit,
     onEditSelected: () -> Unit, onBackToReview: () -> Unit,
-    domain: HookyDomain?, onUpdateHook: (HookSuggestion) -> Unit, onSaveProject: (ProjectRecord, List<HookSuggestion>) -> Unit,
+    onSaveProject: (ProjectRecord, List<HookSuggestion>) -> Unit,
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
     studioJob: JobRecord?, onImportLink: (String) -> Unit, onOpenExports: () -> Unit, onNewVideo: () -> Unit,
 ) {
@@ -683,16 +613,15 @@ private fun WorkScreen(
         if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         if (captionNotice != null) Text(captionNotice, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 20.dp))
         when (stage) {
-            WorkStage.ANALYZE -> AnalyzeFlow(source, project, analysisError, analyzing, progress, analyzerAvailable,
-                analysisWarning, onAnalyze, onTopicChanged, onCancelAnalysis, busy, onCreateClip, onImportCaptions)
+            WorkStage.ANALYZE -> AnalyzeFlow(source, project, analysisError, analyzing, progress,
+                onAnalyze, onTopicChanged, onCancelAnalysis, busy, onCreateClip, onImportCaptions)
             WorkStage.REVIEW -> ClipReview(source, project, hooks, selectedId, analysisError ?: exportError, busy,
                 onSelectHook, { id -> onSelectHook(id); onEditSelected() }, { onAnalyze(project.topic) }, onCreateClip, onDeleteClip,
                 onImportCaptions, onBatchExport, { clip -> onDraftExport(project, clip) })
             WorkStage.EDIT -> {
                 val selected = hooks.firstOrNull { it.id == selectedId }
                 if (selected == null) EmptyState("Choose a hook first", "Return to Review and select one of the suggested clips.")
-                else ClipEditor(project, source, selected, domain, domainAvailable, exportError, onBackToReview,
-                    onUpdateHook, onExport,
+                else ClipEditor(project, source, selected, exportError, onBackToReview, onExport,
                     onSave = { updatedProject, updatedHook ->
                         onSaveProject(updatedProject, hooks.map { if (it.id == updatedHook.id) updatedHook else it })
                     }, onDraftExport = onDraftExport)
@@ -706,7 +635,7 @@ private fun WorkStage.label() = when (this) { WorkStage.ANALYZE -> "Analyze"; Wo
 @Composable
 private fun AnalyzeFlow(
     source: ImportedSource, project: ProjectRecord, analysisError: String?, analyzing: Boolean,
-    progress: AnalyzeProgress?, analyzerAvailable: Boolean, analysisWarning: String?,
+    progress: AnalyzeProgress?,
     onAnalyze: (String) -> Unit, onTopicChanged: (String) -> Unit, onCancel: () -> Unit,
     busy: Boolean, onCreateClip: () -> Unit, onImportCaptions: () -> Unit,
 ) {
@@ -737,7 +666,7 @@ private fun AnalyzeFlow(
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 StampButton(if (analyzing) "Making your clips…" else if (analysisError != null) "Retry Make clips" else "Make clips →",
                     { onAnalyze(if (advanced) project.topic else "") }, Modifier.fillMaxWidth(),
-                    enabled = !busy && analyzerAvailable && project.durationMs >= 15_000L)
+                    enabled = !busy && project.durationMs >= 15_000L)
                 Text(if (captionsReady) "Saved captions will be reused." else "Captions are prepared automatically from audio.",
                     style = MaterialTheme.typography.bodySmall, color = AnalogColors.Muted)
                 Text("AI uses captions, images and audio. Video stays local.",
@@ -747,7 +676,6 @@ private fun AnalyzeFlow(
                     Text(analysisError, color = MaterialTheme.colorScheme.error)
                     Text("Retry to reuse the stages already saved.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (analysisWarning != null) Text(analysisWarning, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (analyzing) {
                     StudioProgress(progress?.message ?: "Preparing timed captions…", onCancel)
                 }
@@ -783,7 +711,6 @@ private fun AnalyzeFlow(
                 )
                 Text("Leave this empty and Hooky will decide what is worth clipping.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!analyzerAvailable) Text("Analysis is unavailable in this build. You can still create a clip manually.", color = MaterialTheme.colorScheme.error)
             }
         }
         if (advanced) item {
@@ -809,7 +736,9 @@ private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord
             PaperPanel(Modifier.fillMaxWidth()) {
                 SourceThumbnail(project.sourceUri, 0L, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
                 Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · ${decodeSuggestions(project.hooksJson).size} clips",
+                Text(remember(project.sourceUri, project.durationMs, project.hooksJson) {
+                    if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · ${decodeSuggestions(project.hooksJson).size} clips"
+                },
                     color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     StampButton("Open roll ↗", { onOpen(project) }, Modifier.weight(1f), secondary = true)
@@ -826,13 +755,13 @@ private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord
 
 @Composable
 private fun ExportsScreen(
-    projects: List<ProjectRecord>, repository: HookyRepository, error: String?, notificationMessage: String?, onClearError: () -> Unit,
+    projects: List<ProjectRecord>, allJobs: List<JobRecord>, error: String?, notificationMessage: String?, onClearError: () -> Unit,
     onCancel: (String) -> Unit, onRetry: (ProjectRecord, JobRecord) -> Unit, onShare: (Uri) -> Unit, onPlay: (Uri) -> Unit,
 ) {
-    val allJobs by repository.observeAllJobs().collectAsState(initial = emptyList())
-    val projectsById = projects.associateBy(ProjectRecord::id)
-    val jobs = allJobs.mapNotNull { job -> projectsById[job.projectId]?.let { it to job } }
-        .sortedByDescending { it.second.createdAt }
+    val projectsById = remember(projects) { projects.associateBy(ProjectRecord::id) }
+    val jobs = remember(allJobs, projectsById) {
+        allJobs.mapNotNull { job -> projectsById[job.projectId]?.let { it to job } }
+    }
     LazyVerticalGrid(columns = GridCells.Adaptive(310.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -989,7 +918,7 @@ internal fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray(
         put(JSONObject().apply {
             put("id", hook.id); put("title", hook.title); put("reason", hook.reason)
             put("startMs", hook.startMs); put("endMs", hook.endMs); put("cropX", hook.cropX); put("cropY", hook.cropY)
-            put("captions", JSONArray().apply { hook.captions.forEach { cue -> put(JSONObject().apply { put("startMs", cue.startMs); put("endMs", cue.endMs); put("text", cue.text) }) } })
+            put("captions", cueArray(hook.captions))
         })
     }
 }.toString()
@@ -1009,11 +938,13 @@ internal fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching
     }
 }.getOrDefault(emptyList())
 
-internal fun encodeCues(cues: List<CaptionCueUi>): String = JSONArray().apply {
+internal fun encodeCues(cues: List<CaptionCueUi>): String = cueArray(cues).toString()
+
+private fun cueArray(cues: List<CaptionCueUi>) = JSONArray().apply {
     cues.forEach { cue -> put(JSONObject().apply {
         put("startMs", cue.startMs); put("endMs", cue.endMs); put("text", cue.text)
     }) }
-}.toString()
+}
 
 internal fun decodeCues(json: String): List<CaptionCueUi> = runCatching {
     val values = JSONArray(json)

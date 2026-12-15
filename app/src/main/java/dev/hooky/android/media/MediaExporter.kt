@@ -65,32 +65,16 @@ data class MediaExportSpec(
     }
 
     fun withDraftDuration(): MediaExportSpec {
-        if (draft) {
-            val draftEnd = if (endMs - startMs <= DRAFT_DURATION_MS) endMs else startMs + DRAFT_DURATION_MS
-            val draftDuration = draftEnd - startMs
-            val draftCaptions = captions.mapNotNull { cue ->
-                val clippedEnd = minOf(cue.endMs, draftDuration)
-                if (cue.startMs >= clippedEnd) null else cue.copy(endMs = clippedEnd)
-            }
-            return copy(endMs = draftEnd, captions = draftCaptions)
+        if (effectiveEndMs == endMs) return this
+        val draftCaptions = captions.mapNotNull { cue ->
+            val clippedEnd = minOf(cue.endMs, DRAFT_DURATION_MS)
+            if (cue.startMs >= clippedEnd) null else cue.copy(endMs = clippedEnd)
         }
-        return this
+        return copy(endMs = effectiveEndMs, captions = draftCaptions)
     }
 
     companion object {
         const val DRAFT_DURATION_MS = 10_000L
-
-        fun fromClip(
-            sourceUri: Uri,
-            startMs: Long,
-            endMs: Long,
-            framing: String = "auto",
-            cropX: Float = 0.5f,
-            cropY: Float = 0.5f,
-            captionStyle: String = "gold",
-            captions: List<ExportCaptionCue> = emptyList(),
-            draft: Boolean = false,
-        ) = MediaExportSpec(sourceUri.toString(), startMs, endMs, framing, cropX, cropY, captionStyle, captions, draft)
     }
 
     val effectiveEndMs: Long

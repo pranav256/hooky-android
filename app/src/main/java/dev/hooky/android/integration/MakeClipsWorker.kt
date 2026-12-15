@@ -16,8 +16,6 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dev.hooky.android.HookyApplication
 import dev.hooky.android.R
-import dev.hooky.android.media.ExportCaptionCue
-import dev.hooky.android.media.MediaExportSpec
 import dev.hooky.android.media.MediaExportWorker
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.source.LinkImporter
@@ -25,6 +23,7 @@ import dev.hooky.android.storage.ApiKeyStore
 import dev.hooky.android.storage.HookyRepository
 import dev.hooky.android.storage.JobRecord
 import dev.hooky.android.storage.ProjectRecord
+import dev.hooky.android.ui.HookyDomain
 import dev.hooky.android.ui.decodeCues
 import dev.hooky.android.ui.decodeSuggestions
 import dev.hooky.android.ui.encodeCues
@@ -100,15 +99,12 @@ class MakeClipsWorker(context: Context, parameters: WorkerParameters) : Coroutin
                 project = project.copy(hooksJson = encodeSuggestions(hooks))
                 repository.saveProject(project)
             }
-            val domain = dev.hooky.android.ui.KotlinHookyDomain()
-            domain.validateProject(project, hooks)?.let { throw IllegalArgumentException(it) }
+            HookyDomain.validateProject(project, hooks)?.let { throw IllegalArgumentException(it) }
             stage("Preparing ${hooks.size} exports", 0.9f)
             val existingIds = request.optJSONArray("exportJobs")
             val ids = if (existingIds != null) List(existingIds.length()) { existingIds.getString(it) } else {
                 MediaExportWorker.enqueueBatch(applicationContext, repository, project, hooks.map { hook ->
-                    MediaExportSpec(sourceUri = requireNotNull(project.sourceUri), startMs = hook.startMs, endMs = hook.endMs,
-                        framing = project.framing, cropX = hook.cropX, cropY = hook.cropY, captionStyle = project.captionStyle,
-                        captions = domain.visibleCaptions(hook).map { ExportCaptionCue(it.startMs, it.endMs, it.text) })
+                    HookyDomain.exportSpec(project, hook)
                 }, reuseCompleted = true).also { created ->
                     request.put("exportJobs", JSONArray(created))
                     repository.getJob(id)?.let { repository.saveJob(it.copy(requestJson = request.toString())) }
