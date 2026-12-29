@@ -1,10 +1,34 @@
 package dev.hooky.android.ui
 
 import dev.hooky.android.media.ExportCaptionCue
+import dev.hooky.android.storage.ProjectRecord
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ClipPreviewTest {
+    @Test
+    fun editedCaptionsUseTheSameTimingInPreviewAndExportAfterTrim() {
+        val (first, second) = requireNotNull(splitCaption(CaptionCueUi(60_500, 66_500, "one two"), 3))
+        val shifted = requireNotNull(shiftCaptions(listOf(first, second, CaptionCueUi(68_000, 70_000, "three")), 100, 120_000))
+        val draft = HookSuggestion(
+            "edited", "Edited clip", "", 60_000, 72_000,
+            listOf(shifted[0], requireNotNull(mergeCaptions(shifted[1], shifted[2]))), .2f, .8f,
+        )
+        val trimmed = requireNotNull(trimClipAtPosition(draft, 1500, trimStart = true))
+        val saved = trimmed.copy(captions = captionsInRange(trimmed.captions, trimmed.startMs, trimmed.endMs))
+        val project = ProjectRecord(name = "Interview", sourceUri = "content://media/1", durationMs = 120_000)
+        assertNull(HookyDomain.validateProject(project, listOf(saved)))
+        assertEquals(listOf(ExportCaptionCue(0, 1671, "one"), ExportCaptionCue(1671, 8600, "two\nthree")),
+            previewCaptionCues(saved))
+        assertEquals(previewCaptionCues(trimmed), previewCaptionCues(saved))
+        val spec = HookyDomain.exportSpec(project, saved)
+        assertEquals(previewCaptionCues(saved), spec.captions)
+        assertEquals(61_500L, spec.startMs)
+        assertEquals(.2f, spec.cropX)
+        assertEquals(.8f, spec.cropY)
+    }
+
     @Test
     fun trimmingOverlappingCaptionsShowsTheSameTextBeforeAndAfterSave() {
         val draft = HookSuggestion(

@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.hooky.android.storage.JobRecord
+import dev.hooky.android.storage.active
 import dev.hooky.android.storage.ProjectRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,36 +44,40 @@ internal fun StudioWelcome(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 val introduction: @Composable (Modifier) -> Unit = { modifier ->
                     Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        PaperTag("FOR THE BITS WORTH REPLAYING")
-                        Text("LONG\nSTORY.\nSHORT.", style = if (wide) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displayMedium)
-                        Text("Your video has a good side.", style = MaterialTheme.typography.titleLarge)
-                        Text("Hooky finds, captions and exports the good bits.\nAutomatic picks. Your final call.", color = AnalogColors.Muted)
-                        if (wide) projects.firstOrNull { it.sourceUri != null }?.let { project ->
-                            SourceThumbnail(project.sourceUri, project.durationMs / 3, Modifier.fillMaxWidth().height(160.dp))
+                        StoryTitle("Find your\nnext clip.", if (wide) MaterialTheme.typography.displayLarge else MaterialTheme.typography.displayMedium)
+                        Text("Turn a long video into short, captioned clips. Choose a cover for each one.", color = AnalogColors.Muted)
+                        projects.firstOrNull { it.sourceUri != null }?.let { project ->
+                            SourceThumbnail(project.sourceUri, project.durationMs / 3, Modifier.fillMaxWidth().height(if (wide) 220.dp else 128.dp))
                         }
                     }
                 }
                 val form: @Composable (Modifier) -> Unit = { modifier ->
                     PaperPanel(modifier) {
-                        Text("FIND THE\nGOOD STUFF.", style = MaterialTheme.typography.headlineMedium)
+                        Text("Start a project", style = MaterialTheme.typography.headlineSmall)
                         OutlinedTextField(link, { link = it }, label = { Text("YouTube or video link") },
-                            placeholder = { Text("https://…") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(4.dp))
-                        StampButton(if (busy) "Making clips…" else "Make clips →", { onLink(link) }, Modifier.fillMaxWidth(), enabled = link.isNotBlank() && !busy)
+                            placeholder = { Text("https://…") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
+                        StampButton(if (busy) "Making clips…" else "Make clips", { onLink(link) }, Modifier.fillMaxWidth(), enabled = link.isNotBlank() && !busy)
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             HorizontalDivider(Modifier.weight(1f)); Text("or", color = AnalogColors.Muted); HorizontalDivider(Modifier.weight(1f))
                         }
                         StampButton("Choose a video", onImport, Modifier.fillMaxWidth(), enabled = !busy, secondary = true)
-                        Text("Portrait MP4 · captions included", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
-                        Text("AI uses captions, images and audio. Video stays local.", color = AnalogColors.Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("Portrait MP4  /  PNG covers", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("Your video stays on this device.", color = AnalogColors.Muted, style = MaterialTheme.typography.bodySmall)
                         TextButton({ showDataDetails = !showDataDetails }) { Text(if (showDataDetails) "Hide data details" else "Data details") }
-                        if (showDataDetails) Text("Gemini receives timed captions and two preview images per chosen clip. If captions are missing, audio segments are sent to prepare them. Requests use your saved Gemini key and its usage limits.",
+                        if (showDataDetails) Text("With a key, Gemini uses timed captions, the title and your focus to pick clips. Without subtitles or the English model, it also receives audio. If selection hits a limit, Hooky picks clips on this device.",
                             color = AnalogColors.Muted, style = MaterialTheme.typography.bodySmall)
                         if (error != null) {
                             AnalogRule()
                             Text("Your work is safe.", style = MaterialTheme.typography.titleLarge)
                             Text(error, color = MaterialTheme.colorScheme.error)
                         }
-                        if (job?.status == "failed") TextButton({ onLink(projects.firstOrNull { it.id == job.projectId }?.sourcePath.orEmpty()) }) { Text("Retry saved stages") }
+                        if (job?.status == "cancelled" || job?.status == "failed") {
+                            if (job.status == "cancelled") Text("Processing stopped.")
+                            LastUpdate(job.updatedAt)
+                            projects.firstOrNull { it.id == job.projectId }?.sourcePath?.let { url ->
+                                TextButton({ onLink(url) }, enabled = !busy) { Text("Retry saved stages") }
+                            }
+                        }
                     }
                 }
                 if (wide) Row(horizontalArrangement = Arrangement.spacedBy(40.dp)) {
@@ -81,8 +86,8 @@ internal fun StudioWelcome(
                     introduction(Modifier.fillMaxWidth()); form(Modifier.fillMaxWidth())
                 }
             }
-            if (job != null && job.status in setOf("queued", "running")) item(span = { GridItemSpan(maxLineSpan) }) {
-                StudioProgress(job.message ?: "Preparing your video", onCancel)
+            if (job?.active == true) item(span = { GridItemSpan(maxLineSpan) }) {
+                StudioProgress(job, onCancel)
             }
             if (projects.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -90,15 +95,14 @@ internal fun StudioWelcome(
                         AnalogRule()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("THE GOOD BITS.", style = MaterialTheme.typography.headlineMedium)
-                                Text("${projects.size} saved ${if (projects.size == 1) "roll" else "rolls"}", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
+                                StoryTitle("Recent projects", MaterialTheme.typography.headlineMedium)
                             }
                             TextButton(onExports) { Text("View exports ↗") }
                         }
                     }
                 }
                 items(projects, key = { it.id }) { project ->
-                    OutlinedCard(onClick = { onProject(project) }, shape = RoundedCornerShape(4.dp),
+                    OutlinedCard(onClick = { onProject(project) }, shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.outlinedCardColors(containerColor = AnalogColors.Card), border = BorderStroke(1.dp, AnalogColors.Rule), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             SourceThumbnail(project.sourceUri, 0L, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
@@ -107,7 +111,7 @@ internal fun StudioWelcome(
                                 val clips = remember(project.hooksJson) { decodeSuggestions(project.hooksJson).size }
                                 Text(if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · $clips clips", color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
                             }
-                            Text("Make the cut yours ↗", color = AnalogColors.Accent, style = MaterialTheme.typography.labelLarge)
+                            Text("Open project", color = AnalogColors.Accent, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -129,7 +133,7 @@ internal fun SourceThumbnail(uri: String?, timeMs: Long, modifier: Modifier = Mo
             } catch (_: Exception) { null } finally { retriever.release() }
         }
     }
-    Surface(modifier.clip(RoundedCornerShape(2.dp)), color = MaterialTheme.colorScheme.surfaceVariant) {
+    Surface(modifier.clip(RoundedCornerShape(14.dp)), color = MaterialTheme.colorScheme.surfaceVariant) {
         val image = bitmap
         if (image != null) Image(image.asImageBitmap(), contentDescription = "Video preview", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         else Box(contentAlignment = Alignment.Center) { Text("VIDEO", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall) }
