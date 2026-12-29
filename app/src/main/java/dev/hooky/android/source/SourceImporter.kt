@@ -34,11 +34,14 @@ object SourceImporter {
         displayName: String? = null,
         mimeType: String? = null,
     ): ImportedSource = withContext(Dispatchers.IO) {
+        inspectLocal(context, uri, displayName, mimeType).also { retainReadPermission(context.contentResolver, uri) }
+    }
+
+    internal suspend fun inspectLocal(context: Context, uri: Uri, displayName: String? = null, mimeType: String? = null) = withContext(Dispatchers.IO) {
         if (uri.scheme != "content") {
             throw SourceImportException("Choose the video with Android's file picker so Hooky can keep access to it.")
         }
 
-        val resolver = context.contentResolver
         val details = readDetails(context, uri, displayName, mimeType)
         val extension = SourceImportRules.extension(details.name, details.mimeType)
         SourceImportRules.validateExtension(extension)
@@ -47,7 +50,6 @@ object SourceImporter {
         val metadata = probeVideo(context, uri)
         SourceImportRules.validateMetadata(extension, metadata.durationMs, metadata.width, metadata.height, metadata.hasVideoTrack)
         coroutineContext.ensureActive()
-        retainReadPermission(resolver, uri)
 
         ImportedSource(
             id = UUID.randomUUID().toString(),
@@ -122,7 +124,7 @@ object SourceImporter {
         }
     }
 
-    private fun retainReadPermission(resolver: android.content.ContentResolver, uri: Uri) {
+    internal fun retainReadPermission(resolver: android.content.ContentResolver, uri: Uri) {
         val alreadyPersisted = resolver.persistedUriPermissions.any {
             it.uri == uri && it.isReadPermission
         }

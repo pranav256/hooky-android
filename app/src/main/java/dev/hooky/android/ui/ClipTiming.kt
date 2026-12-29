@@ -45,3 +45,13 @@ internal fun shiftClipTime(currentMs: Long, deltaMs: Long, minimumMs: Long, maxi
         else -> bounded + deltaMs
     }
 }
+
+internal fun trimClipAtPosition(clip: HookSuggestion, positionMs: Long, trimStart: Boolean): HookSuggestion? {
+    if (clip.startMs < 0L || clip.endMs <= clip.startMs || positionMs < 0L || positionMs > clip.endMs - clip.startMs) return null
+    val boundary = clip.startMs + positionMs
+    return if (trimStart) {
+        if (boundary >= clip.endMs) null else clip.copy(startMs = boundary)
+    } else {
+        if (boundary <= clip.startMs) null else clip.copy(endMs = boundary)
+    }
+}

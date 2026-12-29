@@ -11,10 +11,13 @@ class AnalysisSettings(context: Context) {
     fun getModel(): String = preferences.getString("gemini_model", DEFAULT_GEMINI_MODEL)
         ?: DEFAULT_GEMINI_MODEL
 
-    fun setModel(value: String) {
+    fun alternateModel(): String? = preferences.getString("alternate_model", null)
+
+    fun setModel(value: String, backup: String = alternateModel().orEmpty()) {
         val model = validatedModelName(value)
-        check(preferences.edit().putString("gemini_model", model).commit()) {
-            "The Gemini model could not be saved. Try again."
+        val alternate = if (backup.isBlank()) null else validatedModelName(backup)
+        check(preferences.edit().putString("gemini_model", model).putString("alternate_model", alternate).commit()) {
+            "The Gemini models could not be saved. Try again."
         }
     }
 

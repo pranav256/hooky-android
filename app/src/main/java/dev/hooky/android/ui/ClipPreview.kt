@@ -1,17 +1,23 @@
 package dev.hooky.android.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.painterResource
+import dev.hooky.android.R
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +61,11 @@ import dev.hooky.android.source.ImportedSource
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+internal class ReviewActions(
+    val hooks: List<HookSuggestion>, val busy: Boolean, val choose: (String) -> Unit,
+    val close: () -> Unit, val edit: (EditorPanel) -> Unit, val draft: () -> Unit, val export: () -> Unit,
+)
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 internal fun ClipPreview(
@@ -63,11 +74,16 @@ internal fun ClipPreview(
     framing: String,
     captionStyle: String,
     modifier: Modifier = Modifier,
+    review: ReviewActions? = null,
+    onTrim: ((HookSuggestion) -> Unit)? = null,
 ) {
     if (hook.startMs < 0 || hook.endMs <= hook.startMs || hook.endMs > source.durationMs ||
         source.width <= 0 || source.height <= 0 || hook.cropX !in 0f..1f || hook.cropY !in 0f..1f
     ) {
-        Box(modifier, contentAlignment = Alignment.Center) { Text("Enter valid clip settings to preview.") }
+        Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Enter valid clip settings to preview.")
+            if (review != null) TextButton(review.close) { Text("All clips") }
+        }
         return
     }
 
@@ -92,6 +108,7 @@ internal fun ClipPreview(
     var failed by remember(player) { mutableStateOf(false) }
     var positionMs by remember(player) { mutableLongStateOf(0L) }
     var scrubPositionMs by remember(player) { mutableStateOf<Long?>(null) }
+    var seeking by remember(player) { mutableStateOf(true) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -102,6 +119,13 @@ internal fun ClipPreview(
                 if (playbackState == Player.STATE_ENDED && player.playWhenReady) player.seekTo(0L)
             }
             override fun onPlayerError(error: PlaybackException) { failed = true; buffering = false }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.positionMs != newPosition.positionMs) seeking = true
+            }
+            override fun onRenderedFirstFrame() {
+                seeking = false
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+            }
         }
         player.addListener(listener)
         onDispose {
@@ -141,6 +165,7 @@ internal fun ClipPreview(
         failed = false
         scrubPositionMs = null
         positionMs = 0L
+        seeking = true
         // Reset the caption clock when a trim changes the source start time.
         player.stop()
         player.setMediaItem(mediaItem)
@@ -156,12 +181,33 @@ internal fun ClipPreview(
 
     val displayedPosition = (scrubPositionMs ?: positionMs).coerceIn(0L, durationMs)
     val updating = effects != activeEffects || selectedRange != activeRange
+    val immersive = review != null
+    val controls: @Composable () -> Unit = {
+        Slider(
+            value = displayedPosition.toFloat(), onValueChange = { scrubPositionMs = it.toLong() },
+            onValueChangeFinished = {
+                scrubPositionMs?.let { player.seekTo(it); positionMs = it }
+                scrubPositionMs = null
+            },
+            valueRange = 0f..durationMs.toFloat(), enabled = !failed && activeRange == selectedRange,
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = "Clip preview position"
+                stateDescription = "${previewTime(displayedPosition)} of ${previewTime(durationMs)}"
+            },
+        )
+    }
+    val toggle = { if (player.playWhenReady) player.pause() else player.play() }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val showRail = maxHeight >= 590.dp
             val frameWidth = minOf(maxWidth, maxHeight * 9f / 16f)
+            // Leave the lower caption band clear of the scrubber on short phones.
+            val transport = if (showRail) 214.dp else 128.dp
             AndroidView(
-                modifier = Modifier.width(frameWidth).aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(4.dp)).background(Color.Black),
+                modifier = if (immersive) Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .height(minOf(maxWidth * 16f / 9f, (maxHeight - transport) / .9f))
+                else Modifier.width(frameWidth).aspectRatio(9f / 16f)
+                    .clip(RoundedCornerShape(14.dp)).background(Color.Black),
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
                         useController = false
@@ -190,38 +236,105 @@ internal fun ClipPreview(
             } else if (buffering) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading clip preview" })
             }
-        }
-        Slider(
-            value = displayedPosition.toFloat(),
-            onValueChange = { scrubPositionMs = it.toLong() },
-            onValueChangeFinished = {
-                scrubPositionMs?.let { player.seekTo(it); positionMs = it }
-                scrubPositionMs = null
-            },
-            valueRange = 0f..durationMs.toFloat(),
-            enabled = !failed && activeRange == selectedRange,
-            modifier = Modifier.fillMaxWidth().semantics {
-                contentDescription = "Clip preview position"
-                stateDescription = "${previewTime(displayedPosition)} of ${previewTime(durationMs)}"
-            },
-        )
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (player.playWhenReady) player.pause() else player.play() }, enabled = !failed) {
-                Text(if (playing) "Pause preview" else "Play preview")
+            if (review != null) {
+                val index = review.hooks.indexOfFirst { it.id == hook.id }.coerceAtLeast(0)
+                val canMove = review.hooks.size > 1 && !review.busy
+                fun move(delta: Int) {
+                    if (canMove) adjacentClip(review.hooks, hook.id, delta)?.let { review.choose(it.id) }
+                }
+                val rail = rememberLazyListState()
+                LaunchedEffect(index) { rail.scrollToItem((index - 1).coerceAtLeast(0)) }
+                val shade = AnalogColors.Paper.copy(alpha = 0.94f)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to shade, 0.18f to Color.Transparent, 0.72f to Color.Transparent, 0.9f to shade, 1f to AnalogColors.Paper,
+                )).pointerInput(hook.id, canMove) {
+                    if (canMove) {
+                        var drag = 0f
+                        detectVerticalDragGestures(onDragStart = { drag = 0f }, onDragEnd = {
+                            if (kotlin.math.abs(drag) > 44.dp.toPx()) move(if (drag < 0) 1 else -1)
+                        }) { _, delta -> drag += delta }
+                    }
+                })
+                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton(review.close) { Icon(painterResource(R.drawable.ic_collapse), "All clips") }
+                    Text("${index + 1} / ${review.hooks.size}", style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    StampButton("Export", review.export, enabled = !review.busy)
+                }
+                if (!failed) Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, bottom = transport / 2)) {
+                    ClipTools(null, !review.busy, review.edit)
+                }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    controls()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(previewTime(displayedPosition), style = MaterialTheme.typography.labelMedium)
+                        IconButton({ move(-1) }, enabled = canMove) {
+                            Icon(painterResource(android.R.drawable.ic_media_previous), "Previous clip")
+                        }
+                        Button(toggle, Modifier.size(58.dp), enabled = !failed, shape = CircleShape, contentPadding = PaddingValues(0.dp)) {
+                            Icon(painterResource(if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play),
+                                if (playing) "Pause preview" else "Play preview", modifier = Modifier.size(32.dp))
+                        }
+                        IconButton({ move(1) }, enabled = canMove) {
+                            Icon(painterResource(android.R.drawable.ic_media_next), "Next clip")
+                        }
+                        Text(previewTime(durationMs), style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (showRail) LazyRow(state = rail, modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsIndexed(review.hooks, key = { _, clip -> clip.id }) { i, clip ->
+                            Box(Modifier.size(55.dp, 74.dp).clip(RoundedCornerShape(16.dp))
+                                .border(2.dp, if (i == index) AnalogColors.Accent else Color.Transparent, RoundedCornerShape(16.dp))
+                                .clickable(enabled = !review.busy) { review.choose(clip.id) }
+                                .semantics { selected = i == index; contentDescription = "Clip ${i + 1}: ${clip.title}" }.padding(4.dp)) {
+                                SourceThumbnail(source.localUri.toString(), clip.startMs, Modifier.fillMaxSize().clearAndSetSemantics { })
+                            }
+                        }
+                    }
+                    if (failed) TextButton(review.draft, enabled = !review.busy) { Text("Render draft") }
+                }
             }
-            TextButton(onClick = { player.seekTo(0L); player.play() }, enabled = !failed) { Text("Restart") }
-            Spacer(Modifier.weight(1f))
+        }
+        if (!immersive) {
+            controls()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = toggle, enabled = !failed) {
+                    Text(if (playing) "Pause preview" else "Play preview")
+                }
+                TextButton(onClick = { player.seekTo(0L); player.play() }, enabled = !failed) { Text("Restart") }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${previewTime(displayedPosition)} / ${previewTime(durationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            if (onTrim != null) {
+                val readyToTrim = !failed && !buffering && !updating && !seeking && scrubPositionMs == null
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(true to "Start here", false to "End here").forEach { (trimStart, label) ->
+                        val trimmed = trimClipAtPosition(hook, displayedPosition, trimStart)
+                        TextButton(onClick = {
+                            if (readyToTrim && player.playbackState == Player.STATE_READY) {
+                                player.pause()
+                                trimClipAtPosition(hook, player.currentPosition, trimStart)?.let(onTrim)
+                            }
+                        }, enabled = readyToTrim && trimmed != null && trimmed != hook,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                                contentDescription = if (trimStart) "Set clip start to current playback position"
+                                    else "Set clip end to current playback position"
+                            }) { Text(label) }
+                    }
+                }
+            }
             Text(
-                "${previewTime(displayedPosition)} / ${previewTime(durationMs)}",
+                if (updating) "Updating preview…" else "9:16 · Loops selected cut",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
             )
         }
-        Text(
-            if (updating) "Updating preview…" else "9:16 · Loops selected cut",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall,
-        )
     }
 }
 

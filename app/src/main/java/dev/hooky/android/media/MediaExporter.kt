@@ -1,14 +1,12 @@
 package dev.hooky.android.media
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.media.MediaCodecList
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -22,14 +20,11 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.google.common.collect.ImmutableList
 import java.io.File
-import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CancellationException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val PROGRESS_INTERVAL_MS = 250L
@@ -85,7 +80,6 @@ data class MediaExportProgress(val percent: Int, val state: State) {
     enum class State { STARTING, RUNNING, COMPLETE }
 }
 
-private data class VideoDimensions(val width: Int, val height: Int, val hasAudio: Boolean)
 internal data class CropBounds(val left: Float, val right: Float, val bottom: Float, val top: Float)
 
 internal fun normalizedCrop(width: Int, height: Int, cropX: Float, cropY: Float): CropBounds {
@@ -102,164 +96,84 @@ internal fun normalizedCrop(width: Int, height: Int, cropX: Float, cropY: Float)
 
 /** Native Android renderer for a selected Hooky clip. */
 @UnstableApi
-internal class MediaExporter(private val context: Context) {
+internal class MediaExporter(context: Context) {
     private val appContext = context.applicationContext
-    private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** Returns whether the source requires an audio track in the published clip. */
     suspend fun export(
         spec: MediaExportSpec,
         output: File,
         onProgress: (MediaExportProgress) -> Unit = {},
-    ): File {
+    ): Boolean {
         require(output.extension.equals("mp4", ignoreCase = true)) { "Hooky exports must be MP4 files." }
-        val effectiveSpec = spec.withDraftDuration()
-        val sourceUri = effectiveSpec.sourceUri.asMediaUri()
-        val dimensions = withContext(Dispatchers.IO) { readVideoDimensions(sourceUri) }
-        return withContext(Dispatchers.Main.immediate) {
+        val clip = spec.withDraftDuration()
+        val source = withContext(Dispatchers.IO) {
             output.parentFile?.let { check(it.isDirectory || it.mkdirs()) { "Unable to create the export folder." } }
-            checkEncoderSupport(dimensions.hasAudio)
-            if (output.exists() && !output.delete()) {
-                throw IOException("Unable to replace existing export: ${output.name}")
-            }
-
-        val cancellationCleanup = CompletableDeferred<Unit>()
-        try {
-            suspendCancellableCoroutine { continuation ->
-            val transformer = createTransformer()
-            val mediaItem = MediaItem.Builder()
-                .setUri(sourceUri)
-                .setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(effectiveSpec.startMs)
-                        .setEndPositionMs(effectiveSpec.effectiveEndMs)
-                        .setStartsAtKeyFrame(false)
-                        .build(),
-                )
-                .build()
-            val effects = Effects(
-                emptyList(),
-                clipVideoEffects(
-                    width = dimensions.width,
-                    height = dimensions.height,
-                    framing = effectiveSpec.framing,
-                    cropX = effectiveSpec.cropX,
-                    cropY = effectiveSpec.cropY,
-                    captionStyle = effectiveSpec.captionStyle,
-                    captions = effectiveSpec.captions,
-                ),
+            check(!output.exists()) { "The export staging file already exists." }
+            readSourceVideo(appContext, clip).also { checkEncoderSupport(it.hasAudio) }
+        }
+        val item = MediaItem.Builder()
+            .setUri(clip.sourceUri.asMediaUri())
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.startMs)
+                    .setEndPositionMs(clip.endMs)
+                    .setStartsAtKeyFrame(false)
+                    .build(),
             )
-            val edited = EditedMediaItem.Builder(mediaItem).setEffects(effects).build()
-            val progressHolder = ProgressHolder()
-            var progressRunnable: Runnable? = null
-            var finished = false
-
-            fun cleanup() {
-                progressRunnable?.let(mainHandler::removeCallbacks)
-                transformer.removeAllListeners()
-            }
-
-            val listener = object : Transformer.Listener {
-                override fun onCompleted(composition: androidx.media3.transformer.Composition, exportResult: ExportResult) {
-                    if (finished) return
-                    finished = true
-                    cleanup()
-                    val expectedOutput =
-                        exportResult.width == OUTPUT_WIDTH &&
-                            exportResult.height == OUTPUT_HEIGHT &&
-                            exportResult.videoMimeType == MimeTypes.VIDEO_H264 &&
-                            if (dimensions.hasAudio) {
-                                exportResult.audioMimeType == MimeTypes.AUDIO_AAC
-                            } else {
-                                exportResult.audioMimeType == null || exportResult.audioMimeType == MimeTypes.AUDIO_AAC
-                            }
-                    if (!expectedOutput) {
-                        output.delete()
-                        if (continuation.isActive) {
-                            continuation.resumeWithException(
-                                IOException("The device could not produce the requested 1080×1920 H.264/AAC MP4."),
-                            )
-                        }
-                        return
-                    }
-                    onProgress(MediaExportProgress(100, MediaExportProgress.State.COMPLETE))
-                    if (continuation.isActive) continuation.resume(output)
+            .build()
+        val effects = clipVideoEffects(
+            source.width, source.height, clip.framing, clip.cropX, clip.cropY, clip.captionStyle, clip.captions,
+        )
+        val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), effects)).build()
+        withContext(Dispatchers.Main.immediate) {
+            val transformer = createTransformer()
+            val encoded = CompletableDeferred<ExportResult>()
+            transformer.addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    encoded.complete(exportResult)
                 }
 
-                override fun onError(
-                    composition: androidx.media3.transformer.Composition,
-                    exportResult: ExportResult,
-                    exportException: ExportException,
-                ) {
-                    if (finished) return
-                    finished = true
-                    cleanup()
-                    output.delete()
-                    if (continuation.isActive) continuation.resumeWithException(exportException)
+                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    encoded.completeExceptionally(exportException)
                 }
-            }
-
-            transformer.addListener(listener)
-            continuation.invokeOnCancellation {
-                mainHandler.post {
-                    try {
-                        if (!finished) {
-                            finished = true
-                            cleanup()
-                            transformer.cancel()
-                            output.delete()
-                        }
-                    } finally {
-                        cancellationCleanup.complete(Unit)
-                    }
-                }
-            }
-
-            onProgress(MediaExportProgress(0, MediaExportProgress.State.STARTING))
-            progressRunnable = object : Runnable {
-                override fun run() {
-                    if (finished || !continuation.isActive) return
-                    val state = transformer.getProgress(progressHolder)
-                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                        onProgress(MediaExportProgress(progressHolder.progress.coerceIn(0, 99), MediaExportProgress.State.RUNNING))
-                    } else {
-                        onProgress(MediaExportProgress(0, MediaExportProgress.State.RUNNING))
-                    }
-                    mainHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
-                }
-            }.also { mainHandler.post(it) }
-
+            })
             try {
+                ensureActive()
                 transformer.start(edited, output.absolutePath)
-            } catch (error: Exception) {
-                finished = true
-                cleanup()
-                output.delete()
-                if (continuation.isActive) continuation.resumeWithException(error)
+                onProgress(MediaExportProgress(0, MediaExportProgress.State.STARTING))
+                val reporter = launch {
+                    val holder = ProgressHolder()
+                    var last = -1
+                    while (!encoded.isCompleted) {
+                        if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                            val percent = holder.progress.coerceIn(0, 98)
+                            if (percent > last) {
+                                last = percent
+                                onProgress(MediaExportProgress(percent, MediaExportProgress.State.RUNNING))
+                            }
+                        }
+                        delay(PROGRESS_INTERVAL_MS)
+                    }
+                }
+                val result = try {
+                    encoded.await()
+                } finally {
+                    reporter.cancel()
+                }
+                if (result.width != OUTPUT_WIDTH || result.height != OUTPUT_HEIGHT ||
+                    result.videoMimeType != MimeTypes.VIDEO_H264 ||
+                    (source.hasAudio || result.audioMimeType != null) && result.audioMimeType != MimeTypes.AUDIO_AAC) {
+                    error("The device could not produce the requested 1080×1920 H.264/AAC MP4.")
+                }
+                onProgress(MediaExportProgress(99, MediaExportProgress.State.COMPLETE))
+            } finally {
+                transformer.removeAllListeners()
+                // Keep cancellation on the transformer's looper and finish before the worker can retry.
+                if (!encoded.isCompleted) transformer.cancel()
             }
-            }
-        } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { cancellationCleanup.await() }
-            output.delete()
-            throw cancelled
         }
-    }
-    }
-
-    private fun readVideoDimensions(uri: Uri): VideoDimensions {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(appContext, uri)
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-                ?: throw IOException("Unable to read the source video width.")
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
-                ?: throw IOException("Unable to read the source video height.")
-            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
-            if (rotation == 90 || rotation == 270) VideoDimensions(height, width, hasAudio)
-            else VideoDimensions(width, height, hasAudio)
-        } finally {
-            retriever.release()
-        }
+        return source.hasAudio
     }
 
     private fun createTransformer(): Transformer {

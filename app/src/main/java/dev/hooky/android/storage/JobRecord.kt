@@ -1,6 +1,7 @@
 package dev.hooky.android.storage
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -31,4 +32,13 @@ data class JobRecord(
     val requestJson: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
+    val workId: String? = null,
+    @ColumnInfo(defaultValue = "0") val verified: Boolean = false,
 )
+
+internal fun Throwable.isStorageFull() = generateSequence(this) { it.cause }.any {
+    it is android.database.sqlite.SQLiteFullException || it.message.orEmpty().contains("ENOSPC") ||
+        it.message.orEmpty().contains("No space left", ignoreCase = true)
+}
+
+internal val JobRecord.active get() = status == "queued" || status == "running" || status == "retrying"

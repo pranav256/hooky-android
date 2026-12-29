@@ -42,6 +42,45 @@ class HttpRangeDownloaderTest {
         } }
     }
 
+    @Test fun aDifferentUrlCannotReuseAnUnrelatedPrefixEvenWithTheSameValidator() = runBlocking {
+        TestServer { range, _ -> ranged(range) }.use { server -> withFile { file ->
+            try {
+                download(server, file) { throw CancellationException() }
+            } catch (_: CancellationException) { }
+            val other = bytes.copyOf().also { it[0] = 47 }
+            TestServer { range, _ -> ranged(range, other) }.use { changed ->
+                download(changed, file)
+                assertArrayEquals(other, file.readBytes())
+                assertEquals("bytes=0-1048575", changed.requests.first()["range"])
+            }
+        } }
+    }
+
+    @Test fun corruptionInOneSavedRangeRepairsOnlyThatRange() = runBlocking {
+        TestServer { range, _ -> ranged(range) }.use { server -> withFile { file ->
+            download(server, file)
+            java.io.RandomAccessFile(file, "rw").use {
+                it.seek(1_048_580)
+                it.write(53)
+            }
+            val beforeRepair = server.requests.size
+            download(server, file)
+            assertArrayEquals(bytes, file.readBytes())
+            assertEquals("bytes=1048576-2097151", server.requests[beforeRepair]["range"])
+            assertEquals(beforeRepair + 1, server.requests.size)
+        } }
+    }
+
+    @Test fun failedFullResponseDoesNotResumeUncommittedBytes() = runBlocking {
+        TestServer { range, count ->
+            if (count == 1) Reply(200, emptyMap(), ByteArray(513) { 61 }, bytes.size) else ranged(range)
+        }.use { server -> withFile { file ->
+            download(server, file)
+            assertArrayEquals(bytes, file.readBytes())
+            assertEquals("bytes=0-1048575", server.requests[1]["range"])
+        } }
+    }
+
     @Test fun incorrectRangesNeverAppendCorruptBytes() = runBlocking {
         TestServer { _, _ -> Reply(206, mapOf("Content-Range" to "bytes 5-8/9"), byteArrayOf(9, 9, 9, 9)) }.use { server -> withFile { file ->
             expectFailure { download(server, file) }
@@ -77,6 +116,17 @@ class HttpRangeDownloaderTest {
         } }
     }
 
+    @Test fun fullDiskDuringTransferDoesNotRequestTheSameBytesAgain() = runBlocking {
+        TestServer { range, _ -> ranged(range) }.use { server -> withFile { file ->
+            expectFailure {
+                HttpRangeDownloader().download(server.url, file, { throw java.io.IOException("ENOSPC") }) {
+                    assertNull(it.waitReason)
+                }
+            }
+            assertEquals(1, server.requests.size)
+        } }
+    }
+
     @Test fun lowStorageFailsBeforeSavingMedia() = runBlocking {
         TestServer { range, _ -> ranged(range) }.use { server -> withFile { file ->
             expectFailure { HttpRangeDownloader().download(server.url, file, { 1024L }) { } }
@@ -94,8 +144,9 @@ class HttpRangeDownloaderTest {
         } }
     }
 
-    private fun ranged(header: String): Reply {
+    private fun ranged(header: String, bytes: ByteArray = this.bytes): Reply {
         val range = header.removePrefix("bytes=").split('-').map(String::toInt)
+        if (range[0] == bytes.size) return Reply(416, mapOf("Content-Range" to "bytes */${bytes.size}"))
         val end = minOf(range[1], bytes.lastIndex)
         return Reply(206, mapOf("Content-Range" to "bytes ${range[0]}-$end/${bytes.size}", "ETag" to "\"stable-media\""), bytes.copyOfRange(range[0], end + 1))
     }

@@ -37,11 +37,18 @@ import dev.hooky.android.source.SubtitleImporter
 import dev.hooky.android.source.SourceImporter
 import dev.hooky.android.storage.AnalysisSettings
 import dev.hooky.android.storage.ApiKeyStore
+import dev.hooky.android.integration.EnglishModel
 import dev.hooky.android.storage.HookyRepository
 import dev.hooky.android.storage.JobRecord
 import dev.hooky.android.storage.ProjectRecord
 import dev.hooky.android.source.SubtitleParser
 import dev.hooky.android.integration.MakeClipsWorker
+import dev.hooky.android.integration.sourceIdentity
+import dev.hooky.android.storage.JobRecovery
+import dev.hooky.android.storage.active
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -60,11 +67,10 @@ data class HookSuggestion(
     val captions: List<CaptionCueUi> = emptyList(),
     val cropX: Float = 0.5f,
     val cropY: Float = 0.5f,
+    val cover: CoverDesign? = null,
 )
 
 data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
-enum class AnalyzeStage { PREPARING, ANALYZING, COMPLETE }
-data class AnalyzeProgress(val stage: AnalyzeStage, val message: String? = null)
 
 private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
@@ -74,73 +80,90 @@ private enum class WorkStage { ANALYZE, REVIEW, EDIT }
 fun HookyApp(repository: HookyRepository) {
     val context = LocalContext.current
     val appearancePreferences = remember { context.getSharedPreferences("hooky_appearance", android.content.Context.MODE_PRIVATE) }
-    var appearance by rememberSaveable { mutableStateOf(appearancePreferences.getString("mode", "system") ?: "system") }
-    HookyTheme(appearance) {
+    var appearance by rememberSaveable { mutableStateOf(appearancePreferences.getString("mode", "dark") ?: "dark") }
+    var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
+    var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
+    val editing = destination == Destination.WORK && workStage != WorkStage.ANALYZE
+    HookyTheme(if (editing) "dark" else appearance) {
         val scope = rememberCoroutineScope()
+        val saveCover = rememberCoverExport()
+        val saveCaptions = rememberCaptionExport()
         val projects by remember(repository) { repository.observeProjects() }.collectAsState(initial = emptyList())
         val allJobs by remember(repository) { repository.observeAllJobs() }.collectAsState(initial = emptyList())
-        var destination by rememberSaveable { mutableStateOf(Destination.WORK) }
-        var workStage by rememberSaveable { mutableStateOf(WorkStage.ANALYZE) }
         var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var selectedProject by remember { mutableStateOf<ProjectRecord?>(null) }
         var source by remember { mutableStateOf<ImportedSource?>(null) }
         var hooks by remember { mutableStateOf<List<HookSuggestion>>(emptyList()) }
-        var selectedId by remember { mutableStateOf<String?>(null) }
+        var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
         var importError by remember { mutableStateOf<String?>(null) }
         var analysisError by remember { mutableStateOf<String?>(null) }
         var importing by remember { mutableStateOf(false) }
-        var analyzing by remember { mutableStateOf(false) }
-        var progress by remember { mutableStateOf<AnalyzeProgress?>(null) }
+        var submitting by remember { mutableStateOf(false) }
         var analysisJob by remember { mutableStateOf<Job?>(null) }
         var exportError by remember { mutableStateOf<String?>(null) }
         var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
-        var pendingExport by remember { mutableStateOf<Pair<ProjectRecord, List<MediaExportSpec>>?>(null) }
+
         var exportQueueing by remember { mutableStateOf(false) }
         var captionNotice by remember { mutableStateOf<String?>(null) }
         var captionImportProjectId by rememberSaveable { mutableStateOf<String?>(null) }
         var reanalysisTopic by remember { mutableStateOf<String?>(null) }
         var topicSaveJob by remember { mutableStateOf<Job?>(null) }
         val studioJob = allJobs.firstOrNull { it.kind == "studio" && it.projectId == selectedProjectId }
-        val studioBusy = studioJob?.status in setOf("queued", "running")
+        val studioBusy = studioJob?.active == true
+        val analyzing = submitting || studioBusy
         var completedStudioId by rememberSaveable { mutableStateOf<String?>(null) }
 
+        var restoreQueue by rememberSaveable { mutableStateOf(true) }
         LaunchedEffect(allJobs) {
-            if (selectedProjectId == null) {
-                selectedProjectId = allJobs.firstOrNull { it.kind == "studio" && it.status in setOf("queued", "running") }?.projectId
+            if (restoreQueue && allJobs.isNotEmpty()) {
+                restoreQueue = false
+                if (selectedProjectId == null && destination == Destination.WORK) {
+                    val running = allJobs.firstOrNull { it.status == "running" } ?: allJobs.firstOrNull { it.active }
+                    selectedProjectId = running?.projectId
+                    if (running?.kind == "export" && allJobs.none { running.id in it.exportIds() }) {
+                        destination = Destination.EXPORTS
+                    }
+                }
             }
         }
 
-        LaunchedEffect(studioJob, projects) {
-            analyzing = studioBusy
-            val saved = projects.firstOrNull { it.id == selectedProjectId }
+        val saved = projects.firstOrNull { it.id == selectedProjectId }
+        LaunchedEffect(studioJob?.status, studioJob?.id, saved) {
             if (saved != null && studioJob != null) {
                 selectedProject = saved
                 source = saved.sourceUri?.let { ImportedSource(saved.id, saved.sourceTitle ?: saved.name, Uri.parse(it), saved.durationMs,
                     saved.sourceWidth, saved.sourceHeight, saved.sourceSizeBytes, saved.sourceMimeType) }
                 val values = decodeSuggestions(saved.hooksJson)
                 if (values != hooks) {
-                    hooks = values
+                    // A saved draft puts the selection first. Keep the review sequence stable while browsing.
+                    val positions = hooks.mapIndexed { i, clip -> clip.id to i }.toMap()
+                    hooks = values.sortedBy { positions[it.id] ?: Int.MAX_VALUE }
                     if (values.none { it.id == selectedId }) selectedId = values.firstOrNull()?.id
                 }
                 if (studioJob.status == "failed") analysisError = studioJob.message
+                else if (studioJob.active) analysisError = null
                 if (studioJob.status == "completed" && values.isNotEmpty() && completedStudioId != studioJob.id) {
                     completedStudioId = studioJob.id
                     workStage = WorkStage.REVIEW
                 }
-                progress = AnalyzeProgress(AnalyzeStage.ANALYZING, studioJob.message)
             }
         }
 
-        fun persist(project: ProjectRecord, values: List<HookSuggestion> = hooks, preferredId: String? = selectedId) {
+        fun persist(project: ProjectRecord, values: List<HookSuggestion> = hooks, preferredId: String? = selectedId, replaceCaptions: Boolean = false) {
             val ordered = values.let { list ->
                 val selected = list.firstOrNull { it.id == preferredId }
                 if (selected == null) list else listOf(selected) + list.filterNot { it.id == preferredId }
             }
             val updated = project.copy(hooksJson = encodeSuggestions(ordered))
+            hooks = values
             selectedProjectId = updated.id
             selectedProject = updated
             scope.launch {
-                try { repository.saveProject(updated) }
+                try {
+                    repository.updateProject(updated.id) { latest ->
+                        latest.mergeDraft(updated, replaceCaptions)
+                    } ?: error("This project is no longer available.")
+                }
                 catch (error: kotlinx.coroutines.CancellationException) { throw error }
                 catch (_: Exception) { importError = "The draft could not be saved. Keep this project open and try saving again." }
             }
@@ -149,7 +172,7 @@ fun HookyApp(repository: HookyRepository) {
         fun openProject(project: ProjectRecord) {
             topicSaveJob?.cancel()
             analysisJob?.cancel()
-            analyzing = false
+            submitting = false
             selectedProjectId = project.id
             selectedProject = project
             source = project.sourceUri?.let { uri ->
@@ -173,11 +196,36 @@ fun HookyApp(repository: HookyRepository) {
             captionNotice = null
         }
 
-        LaunchedEffect(selectedProjectId) {
-            val id = selectedProjectId ?: return@LaunchedEffect
-            if (selectedProject == null) {
+        var relinkProjectId by rememberSaveable { mutableStateOf<String?>(null) }
+        var needsRelink by remember(selectedProjectId) { mutableStateOf(false) }
+        var resumed by remember { mutableIntStateOf(0) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
+        LaunchedEffect(selectedProjectId, selectedProject?.sourceUri, resumed) {
+            val id = selectedProjectId
+            if (id != null && selectedProject == null) {
                 val restored = repository.getProject(id)
-                if (restored != null && selectedProject == null && selectedProjectId == id) openProject(restored)
+                if (restored != null && selectedProject == null && selectedProjectId == id) {
+                    val page = destination
+                    val stage = workStage
+                    val clipId = selectedId
+                    openProject(restored)
+                    if (hooks.any { it.id == clipId }) selectedId = clipId
+                    destination = page
+                    if (hooks.isNotEmpty()) workStage = stage
+                }
+            }
+            val uri = selectedProject?.sourceUri?.takeIf { it.startsWith("content://") }
+            needsRelink = uri != null && withContext(Dispatchers.IO) {
+                try { context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { false } ?: true }
+                catch (_: Exception) { true }
+            }
+        }
+        val inExports = destination == Destination.EXPORTS
+        LaunchedEffect(selectedProjectId, inExports, resumed) {
+            if (resumed > 0 && (selectedProjectId != null || inExports)) {
+                try { JobRecovery.refresh(context, repository, if (inExports) null else selectedProjectId) }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { exportError = "Could not check the queue. Reopen Exports to try again." }
             }
         }
 
@@ -188,11 +236,15 @@ fun HookyApp(repository: HookyRepository) {
             topicSaveJob?.cancel()
             topicSaveJob = scope.launch {
                 delay(250)
-                repository.saveProject(updated)
+                try { repository.updateProject(updated.id) { it.copy(topic = topic) } }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { importError = "Could not save the focus. Check storage and try again." }
             }
         }
 
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val relinkId = relinkProjectId
+            relinkProjectId = null
             if (uri == null) return@rememberLauncherForActivityResult
             topicSaveJob?.cancel()
             analysisJob?.cancel()
@@ -200,37 +252,47 @@ fun HookyApp(repository: HookyRepository) {
                 importing = true
                 importError = null
                 analysisError = null
-                runCatching { SourceImporter.importLocal(context, uri) }
-                    .onSuccess { imported ->
-                        source = imported
-                        hooks = emptyList()
-                        selectedId = null
-                        workStage = WorkStage.ANALYZE
-                        val project = ProjectRecord(
-                            id = imported.id,
-                            name = imported.title,
-                            sourceUri = imported.localUri.toString(),
-                            sourceTitle = imported.title,
-                            durationMs = imported.durationMs,
-                            sourceMimeType = imported.mimeType,
-                            sourceWidth = imported.width,
-                            sourceHeight = imported.height,
-                            sourceSizeBytes = imported.sizeBytes,
-                            framing = "auto",
-                            captionStyle = "clean",
-                        )
-                        selectedProject = project
-                        selectedProjectId = project.id
-                        repository.saveProject(project)
-                        if (!ApiKeyStore(context).get().isNullOrBlank()) {
-                            MakeClipsWorker.enqueue(context, repository, project)
-                            analyzing = true
-                        } else {
-                            analysisError = "Add your Gemini key in Settings, then tap Make clips."
-                        }
+                try {
+                    if (relinkId != null) {
+                        val imported = SourceImporter.inspectLocal(context, uri)
+                        val identity = sourceIdentity(context, imported)
+                        val restored = withContext(Dispatchers.IO) {
+                            repository.updateProject(relinkId) { saved ->
+                                saved.relink(uri.toString(), identity, imported.durationMs, imported.sizeBytes) {
+                                    SourceImporter.retainReadPermission(context.contentResolver, uri)
+                                }
+                            }
+                        } ?: error("This project is no longer available.")
+                        openProject(restored)
+                        needsRelink = false
+                        captionNotice = "Access restored. Retry any unfinished clips in Exports."
+                        return@launch
                     }
-                    .onFailure { importError = it.message ?: "Could not import that video." }
-                importing = false
+                    val imported = SourceImporter.importLocal(context, uri)
+                    source = imported
+                    hooks = emptyList()
+                    selectedId = null
+                    workStage = WorkStage.ANALYZE
+                    val project = ProjectRecord(
+                        id = imported.id,
+                        name = imported.title,
+                        sourceUri = imported.localUri.toString(),
+                        sourceTitle = imported.title,
+                        durationMs = imported.durationMs,
+                        sourceMimeType = imported.mimeType,
+                        sourceWidth = imported.width,
+                        sourceHeight = imported.height,
+                        sourceSizeBytes = imported.sizeBytes,
+                        framing = "auto",
+                        captionStyle = "clean",
+                    )
+                    selectedProject = project
+                    selectedProjectId = project.id
+                    repository.saveProject(project)
+                    MakeClipsWorker.enqueue(context, repository, project)
+                } catch (error: CancellationException) { throw error }
+                catch (error: Exception) { importError = error.message ?: "Could not import that video." }
+                finally { importing = false }
             }
         }
 
@@ -258,7 +320,7 @@ fun HookyApp(repository: HookyRepository) {
                         }
                     }
                     hooks = updated
-                    persist(latest.copy(sourceCaptionsJson = encodeCues(cues)), updated)
+                    persist(latest.copy(sourceCaptionsJson = encodeCues(cues), captionKey = null), updated, replaceCaptions = true)
                     captionNotice = "Imported ${cues.size} subtitles. Clip captions are ready to edit."
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
@@ -287,14 +349,23 @@ fun HookyApp(repository: HookyRepository) {
             }
         }
 
-        fun enqueueExports(project: ProjectRecord, specs: List<MediaExportSpec>) {
-            if (exportQueueing) return
+        val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notificationPermissionDenied = !granted
+        }
+
+        fun startExports(project: ProjectRecord, clips: List<HookSuggestion>, draft: Boolean = false) {
+            if (exportQueueing || clips.isEmpty()) return
+            val specs = clips.map { hook -> (createExportSpec(project, hook) ?: return).copy(draft = draft) }
             exportError = null
             exportQueueing = true
             scope.launch {
                 try {
                     MediaExportWorker.enqueueBatch(context, repository, project, specs)
                     destination = Destination.EXPORTS
+                    if (!notificationPermissionDenied && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -305,57 +376,29 @@ fun HookyApp(repository: HookyRepository) {
             }
         }
 
-        val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (!granted) notificationPermissionDenied = true
-            val pending = pendingExport
-            pendingExport = null
-            pending?.let { (project, specs) -> enqueueExports(project, specs) }
-        }
-
-        fun startExports(project: ProjectRecord, clips: List<HookSuggestion>, draft: Boolean = false) {
-            if (exportQueueing || pendingExport != null || clips.isEmpty()) return
-            val specs = clips.map { hook -> (createExportSpec(project, hook) ?: return).copy(draft = draft) }
-            exportError = null
-            val permissionMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            if (permissionMissing && !notificationPermissionDenied) {
-                pendingExport = project to specs
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-                if (permissionMissing) notificationPermissionDenied = true
-                enqueueExports(project, specs)
-            }
-        }
-
         fun startAnalysis(topic: String) {
             if (analyzing || importing || exportQueueing) return
             val current = source
-            val key = runCatching { ApiKeyStore(context).get().orEmpty() }
-                .getOrElse {
-                    analysisError = "The saved provider key could not be read. Save it again in Settings."
-                    ""
-                }
             when {
                 current == null -> analysisError = "Import a video first."
-                key.isBlank() -> analysisError = "Add your provider API key in Settings before analyzing."
                 else -> {
                     val updatedProject = (selectedProject ?: return).copy(topic = topic.trim())
                     selectedProject = updatedProject
                     topicSaveJob?.cancel()
                     analysisJob?.cancel()
                     analysisJob = scope.launch {
-                        analyzing = true
+                        submitting = true
                         analysisError = null
-                        progress = AnalyzeProgress(AnalyzeStage.PREPARING)
                         try {
-                            repository.saveProject(updatedProject)
-                            MakeClipsWorker.enqueue(context, repository, updatedProject)
+                            val latest = repository.updateProject(updatedProject.id) { it.copy(topic = updatedProject.topic) }
+                                ?: error("This project is no longer available.")
+                            MakeClipsWorker.enqueue(context, repository, latest, replaceHooks = hooks.isNotEmpty())
                         } catch (error: kotlinx.coroutines.CancellationException) {
                             throw error
                         } catch (error: Exception) {
                             analysisError = error.message ?: "Could not start. Your video is saved; retry Make clips."
                         } finally {
-                            if (analysisError != null) analyzing = false
+                            submitting = false
                         }
                     }
                 }
@@ -370,10 +413,10 @@ fun HookyApp(repository: HookyRepository) {
                 try {
                     val parsed = java.net.URL(url.trim())
                     require(parsed.protocol == "https" && parsed.host.isNotBlank()) { "Paste an HTTPS YouTube or direct video link." }
-                check(!ApiKeyStore(context).get().isNullOrBlank()) { "Add your Gemini key in Settings first." }
                     val project = selectedProject?.takeIf { it.sourcePath == url.trim() && it.sourceUri == null }
+                        ?.let { repository.getProject(it.id) }
                         ?: ProjectRecord(name = "Video from ${parsed.host}", sourcePath = url.trim(), framing = "auto", captionStyle = "clean")
-                    repository.saveProject(project)
+                            .also { repository.saveProject(it) }
                     openProject(project)
                     MakeClipsWorker.enqueue(context, repository, project, url.trim())
                 } catch (error: kotlinx.coroutines.CancellationException) { throw error }
@@ -423,16 +466,16 @@ fun HookyApp(repository: HookyRepository) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = if (wide) 32.dp else 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     AnalogWordmark()
-                    if (showMasthead) Text("GOOD BITS. BIG ENERGY.\nPERSONAL EDITION / CUT CLUB", Modifier.weight(1f),
+                    if (showMasthead) Text("VIDEO STUDIO", Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
                     else Spacer(Modifier.weight(1f))
                     if (wide) primaryDestinations.forEach { item ->
-                        TextButton(onClick = { destination = item }, shape = RoundedCornerShape(4.dp),
+                        TextButton(onClick = { destination = item }, shape = RoundedCornerShape(50),
                             modifier = Modifier.heightIn(min = 48.dp).semantics { selected = destination == item },
                             colors = ButtonDefaults.textButtonColors(
-                                containerColor = if (destination == item) AnalogColors.Warm else Color.Transparent,
-                                contentColor = if (destination == item) AnalogColors.Accent else AnalogColors.Muted)) { Text(item.title) }
-                    } else PaperTag("CUT CLUB")
+                                containerColor = if (destination == item) AnalogColors.Accent else Color.Transparent,
+                                contentColor = if (destination == item) AnalogColors.OnAccent else AnalogColors.Muted)) { Text(item.title) }
+                    } else Text(destination.title, style = MaterialTheme.typography.titleMedium)
                 }
                 AnalogRule(Modifier.padding(horizontal = if (wide) 32.dp else 20.dp))
             Column(Modifier.weight(1f).fillMaxHeight().then(if (wide) Modifier.navigationBarsPadding() else Modifier)) {
@@ -450,7 +493,12 @@ fun HookyApp(repository: HookyRepository) {
                             analyzing = analyzing,
                             busy = analyzing || importing || exportQueueing,
                             captionNotice = captionNotice,
-                            progress = progress,
+                            batch = remember(studioJob, allJobs) { studioJob?.batchSummary(allJobs.associateBy(JobRecord::id)) },
+                            needsRelink = needsRelink,
+                            onRelink = {
+                                relinkProjectId = selectedProjectId
+                                picker.launch(arrayOf("video/*"))
+                            },
                             studioJob = studioJob,
                             onImportLink = ::importLink,
                             onOpenExports = { destination = Destination.EXPORTS },
@@ -485,11 +533,13 @@ fun HookyApp(repository: HookyRepository) {
                             },
                             onTopicChanged = ::persistTopic,
                             onCancelAnalysis = {
-                                studioJob?.let { scope.launch { MakeClipsWorker.cancel(context, it.id) } }
+                                studioJob?.let { scope.launch { MakeClipsWorker.cancel(context, it.id, it.workId) } }
                                 analysisJob?.cancel()
-                                analyzing = false
+                                submitting = false
                             },
-                            onSelectHook = { id -> selectedId = id; selectedProject?.let { persist(it, hooks, id) } },
+                            onSelectHook = { id -> selectedId = id },
+                            onSaveCover = saveCover,
+                            onExportCaptions = saveCaptions,
                             onShowAnalyze = { workStage = WorkStage.ANALYZE },
                             onEditSelected = { workStage = WorkStage.EDIT },
                             onBackToReview = { workStage = WorkStage.REVIEW },
@@ -505,31 +555,46 @@ fun HookyApp(repository: HookyRepository) {
                             projects = projects,
                             allJobs = allJobs,
                             error = exportError,
-                            notificationMessage = if (notificationPermissionDenied) "Notifications are off. Export progress is still available here; change notification access in Android Settings if you want background alerts." else null,
+                            notificationMessage = if (notificationPermissionDenied) "Notifications are off. Follow progress here or turn on alerts in Android Settings." else null,
                             onClearError = { exportError = null },
-                            onCancel = { jobId -> scope.launch {
-                                if (allJobs.firstOrNull { it.id == jobId }?.kind == "studio") MakeClipsWorker.cancel(context, jobId)
-                                else MediaExportWorker.cancel(context, jobId)
+                            onCancel = { job -> scope.launch {
+                                if (job.kind == "studio") MakeClipsWorker.cancel(context, job.id, job.workId)
+                                else MediaExportWorker.cancel(context, job.id, job.workId)
                             } },
                             onRetry = { project, job ->
                                 scope.launch {
-                                    runCatching {
-                                        if (job.kind == "studio") MakeClipsWorker.enqueue(context, repository, project, project.sourcePath,
-                                    reuseHooks = job.requestJson?.let { JSONObject(it).optJSONArray("exportJobs") } != null)
+                                    exportError = null
+                                    try {
+                                        if (job.kind == "studio") MakeClipsWorker.enqueue(context, repository, project, project.sourcePath, reuseHooks = true)
                                         else MediaExportWorker.retry(context, repository, project, job)
-                                    }
-                                        .onFailure { exportError = it.message ?: "This export could not be retried. Its original settings are still saved." }
+                                    } catch (error: CancellationException) { throw error }
+                                    catch (error: Exception) { exportError = error.message ?: "Could not retry. Open the project to check your video." }
                                 }
                             },
-                            onPlay = { uri ->
-                                runCatching { context.startActivity(MediaExportWorker.viewIntent(uri)) }
-                                    .onFailure { exportError = "No video player could open this cut. You can still share the saved MP4." }
-                            },
-                            onShare = { uri ->
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(MediaExportWorker.shareIntent(context, uri), "Share Hooky clip"))
-                                }.onFailure { exportError = "Android could not open the share sheet. The saved video is still available in Movies/Hooky." }
-                            },
+                            onOpenProject = ::openProject,
+                            onCheck = { job -> scope.launch {
+                                try {
+                                    exportError = if (JobRecovery.verify(context, repository, job)) null else "Video unavailable. Check storage access and try again."
+                                } catch (error: CancellationException) { throw error }
+                                catch (_: Exception) { exportError = "Could not check this video. Check storage and try again." }
+                            } },
+                            onOpen = { job, share -> scope.launch {
+                                val output = job.outputUri() ?: return@launch
+                                try {
+                                    if (!JobRecovery.verify(context, repository, job)) {
+                                        exportError = "The video could not be verified. Check the clip for details."
+                                        return@launch
+                                    }
+                                    val uri = Uri.parse(output)
+                                    val intent = if (share) Intent.createChooser(MediaExportWorker.shareIntent(context, uri), "Share Hooky clip")
+                                        else MediaExportWorker.viewIntent(uri)
+                                    context.startActivity(intent)
+                                    exportError = null
+                                } catch (error: CancellationException) { throw error }
+                                catch (_: Exception) {
+                                    exportError = if (share) "Android could not open the share sheet." else "No video player could open this cut."
+                                }
+                            } },
                         )
                         Destination.SETTINGS -> SettingsScreen(appearance, onAppearance = { mode ->
                             appearance = mode
@@ -539,19 +604,18 @@ fun HookyApp(repository: HookyRepository) {
                     }
                 }
                 if (!wide) {
-                HorizontalDivider()
-                 Surface(color = AnalogColors.Card) {
-                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp)) {
+                 Surface(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).navigationBarsPadding(), color = AnalogColors.Card, shape = RoundedCornerShape(32.dp)) {
+                     Row(Modifier.fillMaxWidth().padding(4.dp)) {
                          primaryDestinations.forEach { item ->
                              TextButton(
                                  onClick = { destination = item },
                                  modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = destination == item },
-                                 shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(horizontal = 4.dp),
+                                 shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 2.dp),
                                  colors = ButtonDefaults.textButtonColors(
-                                     contentColor = if (destination == item) AnalogColors.Accent else AnalogColors.Muted,
-                                     containerColor = if (destination == item) AnalogColors.Warm else Color.Transparent,
+                                     contentColor = if (destination == item) AnalogColors.OnAccent else AnalogColors.Muted,
+                                     containerColor = if (destination == item) AnalogColors.Accent else Color.Transparent,
                                 ),
-                            ) { Text(item.title, fontWeight = if (destination == item) FontWeight.Bold else FontWeight.Normal) }
+                             ) { Text(item.title, fontSize = 13.sp, fontWeight = if (destination == item) FontWeight.Bold else FontWeight.Normal) }
                         }
                     }
                 }
@@ -566,7 +630,8 @@ fun HookyApp(repository: HookyRepository) {
 @Composable
 private fun WorkScreen(
     projects: List<ProjectRecord>, source: ImportedSource?, project: ProjectRecord?, importError: String?, analysisError: String?,
-    exportError: String?, importing: Boolean, analyzing: Boolean, progress: AnalyzeProgress?, hooks: List<HookSuggestion>,
+    exportError: String?, importing: Boolean, analyzing: Boolean, batch: BatchSummary?, hooks: List<HookSuggestion>,
+    needsRelink: Boolean, onRelink: () -> Unit,
     selectedId: String?, stage: WorkStage,
     busy: Boolean, captionNotice: String?, onImportCaptions: () -> Unit, onCreateClip: () -> Unit,
     onDeleteClip: (String) -> Unit, onBatchExport: (List<HookSuggestion>) -> Unit,
@@ -576,9 +641,12 @@ private fun WorkScreen(
     onCancelAnalysis: () -> Unit, onSelectHook: (String) -> Unit, onShowAnalyze: () -> Unit,
     onEditSelected: () -> Unit, onBackToReview: () -> Unit,
     onSaveProject: (ProjectRecord, List<HookSuggestion>) -> Unit,
+    onSaveCover: (CoverRequest) -> Unit,
+    onExportCaptions: (String) -> Unit,
     onExport: (ProjectRecord, HookSuggestion) -> Unit,
     studioJob: JobRecord?, onImportLink: (String) -> Unit, onOpenExports: () -> Unit, onNewVideo: () -> Unit,
 ) {
+    var editorPanel by rememberSaveable(project?.id) { mutableStateOf(EditorPanel.CLIP) }
     if (source == null || project == null) {
         StudioWelcome(projects, importing || analyzing, importError ?: analysisError, studioJob, onImport, onImportLink, onOpenProject, onCancelAnalysis, onOpenExports)
         return
@@ -587,44 +655,57 @@ private fun WorkScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("YOUR CURRENT ROLL", style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
                 Text(project.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onNewVideo, enabled = !busy) { Text("＋ New video") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            WorkStage.values().forEachIndexed { index, item ->
+            WorkStage.values().forEach { item ->
                 val active = stage == item
                 TextButton(modifier = Modifier.semantics { selected = active }, onClick = {
                     if (item == WorkStage.ANALYZE || hooks.isNotEmpty()) {
                         when {
                             item == WorkStage.ANALYZE -> onShowAnalyze()
-                            item == WorkStage.EDIT && selectedId != null -> onEditSelected()
+                            item == WorkStage.EDIT && selectedId != null -> { editorPanel = EditorPanel.CLIP; onEditSelected() }
                             item != WorkStage.EDIT -> onBackToReview()
                         }
                     }
                 }, enabled = item == WorkStage.ANALYZE || hooks.isNotEmpty()) {
-                    Text("${index + 1}  ${item.label()}", fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    Text(item.label(), fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         HorizontalDivider()
+        if (batch != null) TextButton(onOpenExports, Modifier.fillMaxWidth()) {
+            Column {
+                Text(batch.detail)
+                LastUpdate(batch.updatedAt)
+            }
+        } else if (studioJob?.status == "cancelled") {
+            Column(Modifier.padding(horizontal = 24.dp)) {
+                Text("Processing stopped. Saved stages are available when you retry.")
+                LastUpdate(studioJob.updatedAt)
+            }
+        }
+        if (needsRelink) TextButton(onRelink, enabled = !busy) { Text("Choose the original video to restore access") }
         if (importError != null) Text(importError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         if (captionNotice != null) Text(captionNotice, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 20.dp))
         when (stage) {
-            WorkStage.ANALYZE -> AnalyzeFlow(source, project, analysisError, analyzing, progress,
+            WorkStage.ANALYZE -> AnalyzeFlow(source, project, analysisError, analyzing, studioJob,
                 onAnalyze, onTopicChanged, onCancelAnalysis, busy, onCreateClip, onImportCaptions)
             WorkStage.REVIEW -> ClipReview(source, project, hooks, selectedId, analysisError ?: exportError, busy,
-                onSelectHook, { id -> onSelectHook(id); onEditSelected() }, { onAnalyze(project.topic) }, onCreateClip, onDeleteClip,
-                onImportCaptions, onBatchExport, { clip -> onDraftExport(project, clip) })
+                onSelectHook, { id, panel -> editorPanel = panel; onSelectHook(id); onEditSelected() }, { onAnalyze(project.topic) }, onCreateClip, onDeleteClip,
+                onImportCaptions, onBatchExport, { clip -> onDraftExport(project, clip) }, studioJob?.takeIf { it.active }, onCancelAnalysis,
+                onCoverChange = { updated -> onSaveProject(project, hooks.map { if (it.id == updated.id) updated else it }) },
+                onSaveCover = onSaveCover)
             WorkStage.EDIT -> {
                 val selected = hooks.firstOrNull { it.id == selectedId }
                 if (selected == null) EmptyState("Choose a hook first", "Return to Review and select one of the suggested clips.")
-                else ClipEditor(project, source, selected, exportError, onBackToReview, onExport,
+                else ClipEditor(project, source, selected, editorPanel, exportError, onBackToReview, onExport,
                     onSave = { updatedProject, updatedHook ->
                         onSaveProject(updatedProject, hooks.map { if (it.id == updatedHook.id) updatedHook else it })
-                    }, onDraftExport = onDraftExport)
+                    }, onDraftExport = onDraftExport, onExportCaptions = onExportCaptions)
             }
         }
     }
@@ -635,7 +716,7 @@ private fun WorkStage.label() = when (this) { WorkStage.ANALYZE -> "Analyze"; Wo
 @Composable
 private fun AnalyzeFlow(
     source: ImportedSource, project: ProjectRecord, analysisError: String?, analyzing: Boolean,
-    progress: AnalyzeProgress?,
+    studioJob: JobRecord?,
     onAnalyze: (String) -> Unit, onTopicChanged: (String) -> Unit, onCancel: () -> Unit,
     busy: Boolean, onCreateClip: () -> Unit, onImportCaptions: () -> Unit,
 ) {
@@ -648,7 +729,7 @@ private fun AnalyzeFlow(
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         item {
-            AnalogPageTitle("CUT. CAPTION. KEEP.", if (analyzing) "Finding the good parts." else "A new story in this roll.",
+            AnalogPageTitle("STUDIO", if (analyzing) "Finding clips…" else "Make clips",
                 "Hooky chooses the moments, frames them, adds captions and exports automatically.")
         }
         item {
@@ -665,26 +746,26 @@ private fun AnalyzeFlow(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 StampButton(if (analyzing) "Making your clips…" else if (analysisError != null) "Retry Make clips" else "Make clips →",
-                    { onAnalyze(if (advanced) project.topic else "") }, Modifier.fillMaxWidth(),
+                    { onAnalyze(project.topic) }, Modifier.fillMaxWidth(),
                     enabled = !busy && project.durationMs >= 15_000L)
-                Text(if (captionsReady) "Saved captions will be reused." else "Captions are prepared automatically from audio.",
+                Text(if (captionsReady) "Hooky checks saved captions before reuse." else "Captions are prepared automatically from audio.",
                     style = MaterialTheme.typography.bodySmall, color = AnalogColors.Muted)
                 Text("AI uses captions, images and audio. Video stays local.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 if (analysisError != null) PaperPanel(Modifier.fillMaxWidth()) {
                     Text("Your work is safe.", style = MaterialTheme.typography.titleLarge)
                     Text(analysisError, color = MaterialTheme.colorScheme.error)
-                    Text("Retry to reuse the stages already saved.", style = MaterialTheme.typography.bodySmall)
+                    studioJob?.takeIf { it.status == "failed" }?.let { LastUpdate(it.updatedAt) }
                 }
                 if (analyzing) {
-                    StudioProgress(progress?.message ?: "Preparing timed captions…", onCancel)
+                    studioJob?.takeIf { it.active }?.let { StudioProgress(it, onCancel) }
                 }
                 TextButton({ advanced = !advanced }, enabled = !busy) { Text(if (advanced) "Hide advanced options" else "Advanced options") }
             }
         }
         if (advanced) item {
             Surface(
-                shape = RoundedCornerShape(4.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
@@ -727,21 +808,22 @@ private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                AnalogPageTitle("THE ARCHIVE", "Every roll has a story.", "${projects.size} saved projects. Your drafts stay on this device.")
+                AnalogPageTitle("ON THIS DEVICE  /  ${projects.size}", "Your projects", "")
                 AnalogRule()
             }
         }
-        if (projects.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("A fresh start", "Choose a video in Studio to start your first roll.") }
+        if (projects.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("No projects yet", "Choose a video in Studio to start your first project.") }
         items(projects, key = { it.id }) { project ->
             PaperPanel(Modifier.fillMaxWidth()) {
-                SourceThumbnail(project.sourceUri, 0L, Modifier.fillMaxWidth().aspectRatio(4f / 3f))
+                val clips = remember(project.hooksJson) { decodeSuggestions(project.hooksJson) }
+                SourceThumbnail(project.sourceUri, clips.firstOrNull()?.coverTimeMs() ?: 0L, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 Text(project.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(remember(project.sourceUri, project.durationMs, project.hooksJson) {
-                    if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · ${decodeSuggestions(project.hooksJson).size} clips"
+                    if (project.sourceUri == null) "Waiting for source" else "${formatClipTime(project.durationMs)} · ${clips.size} clips"
                 },
                     color = AnalogColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    StampButton("Open roll ↗", { onOpen(project) }, Modifier.weight(1f), secondary = true)
+                    StampButton("Open project", { onOpen(project) }, Modifier.weight(1f), secondary = true)
                     TextButton({ deleting = project }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }
             }
@@ -756,9 +838,11 @@ private fun ProjectsScreen(projects: List<ProjectRecord>, onOpen: (ProjectRecord
 @Composable
 private fun ExportsScreen(
     projects: List<ProjectRecord>, allJobs: List<JobRecord>, error: String?, notificationMessage: String?, onClearError: () -> Unit,
-    onCancel: (String) -> Unit, onRetry: (ProjectRecord, JobRecord) -> Unit, onShare: (Uri) -> Unit, onPlay: (Uri) -> Unit,
+    onCancel: (JobRecord) -> Unit, onRetry: (ProjectRecord, JobRecord) -> Unit, onOpen: (JobRecord, Boolean) -> Unit,
+    onCheck: (JobRecord) -> Unit, onOpenProject: (ProjectRecord) -> Unit,
 ) {
     val projectsById = remember(projects) { projects.associateBy(ProjectRecord::id) }
+    val byId = remember(allJobs) { allJobs.associateBy(JobRecord::id) }
     val jobs = remember(allJobs, projectsById) {
         allJobs.mapNotNull { job -> projectsById[job.projectId]?.let { it to job } }
     }
@@ -766,24 +850,23 @@ private fun ExportsScreen(
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            AnalogPageTitle("THE RELEASE SHEET", "Ready for the world.", "Completed MP4s are saved in Movies/Hooky. Play them here, or pass them on.")
+            AnalogPageTitle("STUDIO  /  MP4", "Video exports", "Find finished videos in Movies/Hooky. Save covers separately from Review.")
             AnalogRule()
             if (notificationMessage != null) Text(notificationMessage, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             if (error != null) { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClearError) { Text("Dismiss") } }
             }
         }
-        if (jobs.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("The next release starts here.", "Make clips in Studio, then find your finished videos here.") }
+        if (jobs.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyState("No exports yet", "Make clips in Studio, then find your finished videos here.") }
         items(jobs, key = { it.second.id }) { (project, job) ->
-            Surface(color = AnalogColors.Card, shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, AnalogColors.Rule)) {
+            Surface(color = AnalogColors.Card, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AnalogColors.Rule.copy(alpha = 0.5f))) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        PaperTag(when(job.status) { "completed" -> "SAVED"; "failed" -> "NEEDS ATTENTION"; "cancelled" -> "STOPPED"; else -> "IN PROGRESS" },
-                            color = if (job.status == "completed") AnalogColors.Green else AnalogColors.Accent)
-                        Spacer(Modifier.weight(1f))
-                        if (job.status in setOf("queued", "running", "retrying")) Text("${(job.progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                    }
+                    val batch = job.batchSummary(byId)
+                    val label = batch?.label ?: job.outcomeLabel()
                     val request = remember(job.requestJson) { runCatching { JSONObject(job.requestJson ?: "{}") }.getOrNull() }
-                    SourceThumbnail(project.sourceUri, request?.optLong("startMs") ?: 0L, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    Box {
+                        SourceThumbnail(project.sourceUri, request?.optLong("startMs") ?: 0L, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                        PaperTag(label, Modifier.padding(10.dp), color = if (label == "SAVED" || label == "ALL SAVED") AnalogColors.Green else AnalogColors.Accent)
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             val hook = remember(project.hooksJson, job.requestJson) { decodeSuggestions(project.hooksJson).firstOrNull {
@@ -792,27 +875,36 @@ private fun ExportsScreen(
                             Text(hook?.title ?: project.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (job.kind == "export") Text("1080 × 1920 · MP4 · ${formatClipTime((request?.optLong("endMs") ?: 0) - (request?.optLong("startMs") ?: 0))}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                            Text(job.message ?: job.status.replaceFirstChar(Char::uppercase), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                            val detail = when {
+                                batch != null -> batch.detail
+                                job.kind == "studio" && job.status == "completed" -> "Open the project to review your clips."
+                                job.kind == "export" && job.status == "completed" && job.outputUri() == null -> "Checking the saved video."
+                                else -> job.message ?: job.status.replaceFirstChar(Char::uppercase)
+                            }
+                            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         }
                     }
-                    if (job.status == "running" || job.status == "queued" || job.status == "retrying") {
-                        LinearProgressIndicator(progress = { job.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                    }
+                    LastUpdate(batch?.updatedAt ?: job.updatedAt)
+                    if (job.active && batch == null) JobProgress(job)
+                    batch?.current?.let { JobProgress(it) }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        when (job.status) {
-                            "queued", "running", "retrying" -> OutlinedButton({ onCancel(job.id) }) { Text("Cancel") }
-                            "failed", "cancelled" -> {
-                                StampButton("Retry", { onRetry(project, job) }, enabled = job.requestJson != null)
-                                if (job.requestJson == null) Text("Original export settings are unavailable for this job.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                        when {
+                            batch != null -> TextButton({ onOpenProject(project) }) { Text("Review clips") }
+                            job.active -> OutlinedButton({ onCancel(job) }) { Text("Cancel") }
+                            job.status == "failed" || job.status == "cancelled" -> {
+                                if (request != null && job.requestJson != null) StampButton("Retry", { onRetry(project, job) })
+                                TextButton({ onOpenProject(project) }) { Text("Open project") }
                             }
-                            "completed" -> {
-                                val output = runCatching { JSONArray(job.outputFilesJson).optString(0).takeIf(String::isNotBlank)?.let(Uri::parse) }.getOrNull()
-                                if (output != null) {
-                                    StampButton("Play", { onPlay(output) }, Modifier.weight(1f))
-                                    StampButton("Share ↗", { onShare(output) }, Modifier.weight(1f), secondary = true)
-                                }
+                            job.status == "unavailable" -> TextButton({ onCheck(job) }) { Text("Check access") }
+                            job.outputUri() != null -> {
+                                StampButton("Play", { onOpen(job, false) }, Modifier.weight(1f))
+                                StampButton("Share ↗", { onOpen(job, true) }, Modifier.weight(1f), secondary = true)
                             }
                         }
+                    }
+                    if (job.kind == "export" && !job.active && job.status != "completed" && (job.requestJson == null || request == null)) {
+                        Text("Original export settings are unavailable. Open the project to choose the clip again.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     }
                 }
             }
@@ -831,20 +923,23 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
     var model by remember { mutableStateOf(analysisSettings.getModel()) }
     var modelSaved by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf<String?>(null) }
+    var backup by remember { mutableStateOf(analysisSettings.alternateModel().orEmpty()) }
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf(EnglishModel.ready(context)) }
+    var downloading by remember { mutableStateOf(false) }
+    var downloadError by remember { mutableStateOf(false) }
     var license by remember { mutableStateOf<String?>(null) }
     if (license != null) AlertDialog(onDismissRequest = { license = null }, title = { Text("NewPipeExtractor · GPL-3.0") },
         text = { LazyColumn(Modifier.heightIn(max = 420.dp)) { item { Text(license!!, style = MaterialTheme.typography.bodySmall) } } },
         confirmButton = { TextButton({ license = null }) { Text("Close") } })
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), contentPadding = PaddingValues(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item {
-            AnalogPageTitle("BACKSTAGE", "Make yourself at home.", "Your studio, your preferences. Your provider key stays encrypted on this device.")
+            AnalogPageTitle("HOOKY", "Studio settings", "Your provider key stays encrypted on this device.")
         }
         item {
             PaperPanel(Modifier.fillMaxWidth()) {
-            PaperTag("CUT CLUB")
-            Text("A little less digital.", style = MaterialTheme.typography.headlineSmall)
-            Text("Warm paper. Good stories. A place for every cut.", color = AnalogColors.Muted)
-            Text("Appearance", style = MaterialTheme.typography.labelLarge)
+            Text("Appearance", style = MaterialTheme.typography.headlineSmall)
+            Text("Review and editing always use a dark background.", color = AnalogColors.Muted)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("system", "light", "dark").forEach { mode ->
                     TextButton({ onAppearance(mode) }, Modifier.weight(1f).semantics { selected = appearance == mode },
@@ -857,12 +952,34 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
         }
         item {
             PaperPanel(Modifier.fillMaxWidth()) {
+            Text("Offline English captions", style = MaterialTheme.typography.titleLarge)
+            Text("With the model installed, English audio stays on this device. For other languages, import subtitles.")
+            if (installed) Text("English model installed") else {
+                Text("Keep Settings open. Allow 120 megabytes of free space.", style = MaterialTheme.typography.bodySmall)
+                StampButton(if (downloading) "Downloading…" else "Download English model (41 megabytes)", {
+                    downloading = true
+                    downloadError = false
+                    scope.launch {
+                        try {
+                            EnglishModel.install(context)
+                            installed = true
+                        } catch (error: CancellationException) { throw error }
+                        catch (_: Exception) { downloadError = true }
+                        finally { downloading = false }
+                    }
+                }, Modifier.fillMaxWidth(), enabled = !downloading)
+                if (downloadError) Text("Download failed. Check your connection and storage, then try again.", color = MaterialTheme.colorScheme.error)
+            }
+            }
+        }
+        item {
+            PaperPanel(Modifier.fillMaxWidth()) {
             Text("Your connection", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(apiKey, { apiKey = it; saved = false; keyError = null }, label = { Text("Gemini API key") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
             StampButton(if (saved) "Saved securely" else "Save Gemini key", { runCatching { keyStore.set(apiKey.trim()) }.onSuccess { saved = true }.onFailure { keyError = "The key could not be saved. Try again." } }, Modifier.fillMaxWidth())
             if (keyError != null) Text(keyError!!, color = MaterialTheme.colorScheme.error)
-            Text("Gemini receives timed captions and selected preview images. If captions are missing, audio segments are sent to prepare them. The original video stays local. Requests use your saved API key.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text("With a key, Gemini uses timed captions, the title and your focus to pick clips. Without subtitles or the English model, it also receives audio. If selection hits a limit, Hooky picks clips on this device.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
             }
         }
         item {
@@ -875,7 +992,12 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
                 TextButton({ model = "gemini-3.8-flash"; modelSaved = false }) { Text("3.8 Flash") }
                 TextButton({ model = "gemini-3.7-flash"; modelSaved = false }) { Text("3.7 Flash") }
             }
-            StampButton(if (modelSaved) "Model saved" else "Save model", { runCatching { analysisSettings.setModel(model) }
+            OutlinedTextField(backup, { backup = it; modelSaved = false; modelError = null },
+                label = { Text("Backup Gemini model (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("Used if the first model is missing or unavailable. Requests count toward your quota and may cost more.") })
+            StampButton(if (modelSaved) "Model saved" else "Save model", { runCatching {
+                analysisSettings.setModel(model, backup)
+            }
                 .onSuccess { model = analysisSettings.getModel(); modelSaved = true; modelError = null }
                 .onFailure { modelError = it.message ?: "The model could not be saved." } }, modifier = Modifier.fillMaxWidth())
             if (modelError != null) Text(modelError!!, color = MaterialTheme.colorScheme.error)
@@ -884,6 +1006,7 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
         item { Text("Video links: public YouTube and direct HTTPS videos. Some videos may be unavailable or require a local import.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
         item { FeatureUnavailableCard("Instagram publishing", "Not available yet on Android.", "Export the MP4 and share it from your device.") }
         item {
+            Text("Offline speech uses Vosk and JNA (Apache 2.0). The optional English model is from Alpha Cephei.", style = MaterialTheme.typography.bodySmall)
             Text("Open-source software", style = MaterialTheme.typography.titleMedium)
             Text("YouTube extraction uses NewPipeExtractor v0.27.1, copyright NewPipe contributors, GPL-3.0. Supplied without warranty. You may redistribute it under its license terms. Source: github.com/TeamNewPipe/NewPipeExtractor", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -894,7 +1017,7 @@ private fun SettingsScreen(appearance: String, onAppearance: (String) -> Unit) {
 
 @Composable
 private fun FeatureUnavailableCard(title: String, state: String, action: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(4.dp)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(state, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -905,7 +1028,7 @@ private fun FeatureUnavailableCard(title: String, state: String, action: String)
 
 @Composable
 private fun EmptyState(title: String, message: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, AnalogColors.Rule)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, AnalogColors.Rule)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
             Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -919,6 +1042,9 @@ internal fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray(
             put("id", hook.id); put("title", hook.title); put("reason", hook.reason)
             put("startMs", hook.startMs); put("endMs", hook.endMs); put("cropX", hook.cropX); put("cropY", hook.cropY)
             put("captions", cueArray(hook.captions))
+            hook.cover?.let { cover ->
+                put("cover", JSONObject().put("headline", cover.headline).put("style", cover.style.name).put("framing", cover.framing))
+            }
         })
     }
 }.toString()
@@ -934,6 +1060,11 @@ internal fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching
             startMs = value.optLong("startMs"), endMs = value.optLong("endMs"),
             captions = (0 until captions.length()).map { i -> captions.getJSONObject(i).let { CaptionCueUi(it.optLong("startMs"), it.optLong("endMs"), it.optString("text")) } },
             cropX = value.optDouble("cropX", 0.5).toFloat(), cropY = value.optDouble("cropY", 0.5).toFloat(),
+            cover = value.optJSONObject("cover")?.let { data ->
+                val headline = data.optString("headline").trim().takeIf { it.isNotBlank() } ?: return@let null
+                CoverDesign(headline.coverHeadline(), CoverStyle.entries.find { it.name == data.optString("style") } ?: CoverStyle.Bold,
+                    data.optDouble("framing", 0.5).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0)?.toFloat() ?: 0.5f)
+            },
         )
     }
 }.getOrDefault(emptyList())

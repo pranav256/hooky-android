@@ -47,4 +47,22 @@ class ClipTimingTest {
         assertEquals(Long.MAX_VALUE, shiftClipTime(Long.MAX_VALUE - 10L, 100L, 0L, Long.MAX_VALUE))
         assertEquals(0L, shiftClipTime(10L, Long.MIN_VALUE, 0L, Long.MAX_VALUE))
     }
+
+    @Test fun playbackTrimmingUsesTheSourceOffsetAndKeepsOtherEdits() {
+        val clip = HookSuggestion("clip", "Title", "Reason", 60000, 70000,
+            listOf(CaptionCueUi(61000, 69000, "Words")), cropX = .2f)
+        assertEquals(clip.copy(startMs = 62500), trimClipAtPosition(clip, 2500, trimStart = true))
+        assertEquals(clip.copy(endMs = 62500), trimClipAtPosition(clip, 2500, trimStart = false))
+        assertEquals(clip, trimClipAtPosition(clip, 0, trimStart = true))
+        assertEquals(clip, trimClipAtPosition(clip, 10000, trimStart = false))
+    }
+
+    @Test fun playbackTrimmingCannotCreateAnEmptyOrOutOfBoundsClip() {
+        val clip = HookSuggestion("clip", "Title", "", 60000, 70000)
+        assertNull(trimClipAtPosition(clip, 10000, trimStart = true))
+        assertNull(trimClipAtPosition(clip, 0, trimStart = false))
+        assertNull(trimClipAtPosition(clip, -1, trimStart = true))
+        assertNull(trimClipAtPosition(clip, 10001, trimStart = false))
+        assertNull(trimClipAtPosition(clip.copy(endMs = 60000), 0, trimStart = true))
+    }
 }

@@ -1,20 +1,26 @@
 package dev.hooky.android.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import dev.hooky.android.R
+import androidx.compose.runtime.remember
+import dev.hooky.android.storage.JobRecord
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 internal fun Modifier.analogPaper(): Modifier {
@@ -25,22 +31,18 @@ internal fun Modifier.analogPaper(): Modifier {
 internal fun AnalogWordmark() {
     Icon(
         painterResource(R.drawable.ic_hooky_wordmark), contentDescription = "Hooky",
-        modifier = Modifier.size(149.dp, 32.dp), tint = AnalogColors.Ink,
+        modifier = Modifier.size(121.dp, 26.dp), tint = AnalogColors.Accent,
     )
 }
 
 @Composable
 internal fun AnalogRule(modifier: Modifier = Modifier) {
-    val rule = AnalogColors.Rule
-    Canvas(modifier.fillMaxWidth().height(2.dp)) {
-        drawLine(rule, Offset.Zero, Offset(size.width, 0f), strokeWidth = 2.dp.toPx())
-    }
+    HorizontalDivider(modifier, color = AnalogColors.Rule.copy(alpha = 0.28f))
 }
 
 @Composable
 internal fun PaperPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(2.dp), color = AnalogColors.Card,
-        border = BorderStroke(2.dp, AnalogColors.Rule)) {
+    Surface(modifier, shape = RoundedCornerShape(24.dp), color = AnalogColors.Card) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
     }
 }
@@ -49,13 +51,9 @@ internal fun PaperPanel(modifier: Modifier = Modifier, content: @Composable Colu
 internal fun StampButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, secondary: Boolean = false,
 ) {
-    val palette = AnalogColors
     Button(onClick = onClick, enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp).drawBehind {
-            if (enabled) drawRoundRect(palette.Ink.copy(alpha = 0.22f), topLeft = Offset(3.dp.toPx(), 4.dp.toPx()),
-                cornerRadius = CornerRadius(4.dp.toPx()), size = size)
-        },
-        shape = RoundedCornerShape(2.dp), border = BorderStroke(2.dp, if (secondary) AnalogColors.Rule else AnalogColors.Accent),
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(50), border = if (secondary) BorderStroke(1.dp, AnalogColors.Rule) else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = if (secondary) AnalogColors.Card else AnalogColors.Accent,
             contentColor = if (secondary) AnalogColors.Ink else AnalogColors.OnAccent,
@@ -67,28 +65,54 @@ internal fun StampButton(
 
 @Composable
 internal fun PaperTag(text: String, modifier: Modifier = Modifier, color: Color = AnalogColors.Accent) {
-    Surface(modifier, color = color, border = BorderStroke(1.dp, color), shape = RoundedCornerShape(2.dp)) {
+    Surface(modifier, color = color, shape = RoundedCornerShape(50)) {
         Text(text, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = AnalogColors.OnAccent, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+@Composable
+internal fun StoryTitle(title: String, style: TextStyle = MaterialTheme.typography.displaySmall) {
+    val accent = AnalogColors.Accent
+    Text(buildAnnotatedString {
+        val last = title.lastIndexOfAny(charArrayOf(' ', '\n')) + 1
+        append(title.substring(0, last))
+        withStyle(SpanStyle(color = accent)) { append(title.substring(last)) }
+    }, Modifier.semantics { heading() }, style = style)
 }
 
 @Composable
 internal fun AnalogPageTitle(eyebrow: String, title: String, subtitle: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(eyebrow, style = MaterialTheme.typography.labelSmall, color = AnalogColors.Muted)
-        Text(title, style = MaterialTheme.typography.displaySmall)
+        StoryTitle(title)
         if (subtitle.isNotBlank()) Text(subtitle, color = AnalogColors.Muted, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-internal fun StudioProgress(message: String, onCancel: () -> Unit) {
+internal fun StudioProgress(job: JobRecord, onCancel: () -> Unit) {
     PaperPanel(Modifier.fillMaxWidth()) {
-        PaperTag("IN THE CUTTING ROOM")
-        Text("Finding the good parts.", style = MaterialTheme.typography.headlineMedium)
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(message, style = MaterialTheme.typography.bodyMedium)
+        PaperTag(job.outcomeLabel())
+        Text(job.message ?: "Preparing your video", style = MaterialTheme.typography.bodyMedium)
+        JobProgress(job)
+        LastUpdate(job.updatedAt)
         Text("Completed stages are saved for this project.", color = AnalogColors.Muted, style = MaterialTheme.typography.bodySmall)
         TextButton(onCancel) { Text("Stop processing") }
+    }
+}
+
+@Composable
+internal fun LastUpdate(timestamp: Long) {
+    val formatted = remember(timestamp) { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(timestamp)) }
+    Text("Last update · $formatted", color = AnalogColors.Muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+internal fun JobProgress(job: JobRecord) {
+    val fraction = job.fraction()
+    if (fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    else {
+        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+        Text("${(fraction * 100).toInt()}% of this step", style = MaterialTheme.typography.labelSmall)
     }
 }

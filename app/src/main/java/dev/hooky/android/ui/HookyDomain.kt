@@ -6,9 +6,12 @@ import dev.hooky.android.storage.ProjectRecord
 
 internal object HookyDomain {
     private const val MIN_SOURCE_DURATION_MS = 3_000L
-    private const val MAX_CAPTIONS = 200
+    const val MAX_CAPTIONS = 200
     private const val MAX_TITLE_LENGTH = 100
     private const val MAX_CAPTION_LENGTH = 1_000
+
+    fun isValidCaptionText(text: String): Boolean =
+        text.isNotBlank() && text.codePointCount(0, text.length) <= MAX_CAPTION_LENGTH && '\u0000' !in text
 
     fun validateClip(clip: HookSuggestion, sourceDurationMs: Long): String? =
         clip.validationError(sourceDurationMs)
@@ -17,7 +20,7 @@ internal object HookyDomain {
         sourceUri = requireNotNull(project.sourceUri) { "This project no longer has its local source video." },
         startMs = clip.startMs,
         endMs = clip.endMs,
-        framing = project.framing,
+        framing = if (project.framing == "portrait") "auto" else project.framing,
         cropX = clip.cropX,
         cropY = clip.cropY,
         captionStyle = project.captionStyle,
@@ -25,6 +28,14 @@ internal object HookyDomain {
             ExportCaptionCue(cue.startMs - clip.startMs, cue.endMs - clip.startMs, cue.text)
         },
     )
+
+    fun uniqueExports(project: ProjectRecord, clips: List<HookSuggestion>) =
+        try {
+            clips.distinctBy { exportSpec(project, it) }
+        } catch (_: IllegalArgumentException) {
+            // Keep invalid legacy drafts editable. The export action reports validation errors.
+            clips
+        }
 
     fun validateProject(project: ProjectRecord, clips: List<HookSuggestion>): String? {
         if (!project.id.isValidDomainText() || project.name.trim().isEmpty() || '\u0000' in project.name) {
@@ -61,7 +72,7 @@ internal object HookyDomain {
                 return "caption timing is invalid"
             }
             if (cue.startMs < startMs || cue.endMs > endMs) return "caption timing must stay within the clip"
-            if (cue.text.trim().isEmpty() || cue.text.codePointCount(0, cue.text.length) > MAX_CAPTION_LENGTH || '\u0000' in cue.text) {
+            if (!isValidCaptionText(cue.text)) {
                 return "caption text must be non-empty and at most 1000 characters"
             }
             if (!timings.add(cue.startMs to cue.endMs)) return "caption timings must be unique"

@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.ExportException
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -25,10 +26,14 @@ import dev.hooky.android.HookyApplication
 import dev.hooky.android.R
 import dev.hooky.android.storage.HookyRepository
 import dev.hooky.android.storage.JobRecord
+import dev.hooky.android.storage.JobRecovery
 import dev.hooky.android.storage.ProjectRecord
+import dev.hooky.android.storage.active
+import dev.hooky.android.storage.isStorageFull
+import dev.hooky.android.ui.batchSummary
+import dev.hooky.android.ui.exportIds
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -41,15 +46,25 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private data class PublishedExport(val uri: Uri, val privateFile: File? = null)
+@UnstableApi
+internal fun shouldRetryExport(error: Exception, attempt: Int) = attempt == 0 &&
+    when (error) {
+        is ExportException -> when (error.errorCode) {
+            ExportException.ERROR_CODE_ENCODER_INIT_FAILED, ExportException.ERROR_CODE_ENCODING_FAILED -> true
+            ExportException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED ->
+                generateSequence<Throwable>(error) { it.cause }.any { it.message?.contains("0x3003") == true } // EGL_BAD_ALLOC
+            else -> false
+        }
+        is IOException -> error !is java.io.FileNotFoundException
+        else -> false
+    }
+
 private class ExportCancelled : CancellationException("Export cancelled")
-private data class PendingExport(val requestFile: File, val work: OneTimeWorkRequest, val job: JobRecord)
 
 /** Serial, process-resilient rendering for one validated clip. */
 @UnstableApi
@@ -57,241 +72,204 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
     private val repository: HookyRepository
         get() = (applicationContext as HookyApplication).repository
 
-    override suspend fun doWork(): Result {
-        val requestPath = inputData.getString(KEY_REQUEST_FILE)
-            ?: return failRequest("Export request is missing.")
-        val requestFile = File(requestPath)
-        val savedJobId = inputData.getString(KEY_REQUEST_JOB_ID)
-        if (savedJobId != null && repository.getJob(savedJobId)?.status == "cancelled") {
-            requestFile.delete()
-            return Result.success(workDataOf(KEY_JOB_ID to savedJobId))
+    private fun JobRecord.owned() = kind == "export" && active && (workId == null || workId == idForWorker)
+    private val idForWorker get() = id.toString()
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val requestPath = inputData.getString(KEY_REQUEST_FILE)?.let(::File)
+        val jobId = inputData.getString(KEY_REQUEST_JOB_ID) ?: requestPath?.nameWithoutExtension
+            ?: return@withContext Result.success()
+        val job = repository.getJob(jobId)?.takeIf { it.owned() } ?: return@withContext Result.success()
+        val legacy = requestPath?.takeIf {
+            it == File(applicationContext.filesDir, "$REQUEST_DIRECTORY/$jobId.json")
         }
-        val request = try {
-            JSONObject(withContext(Dispatchers.IO) { requestFile.readText(Charsets.UTF_8) })
+        try {
+            val request = JSONObject(job.requestJson ?: legacy?.readText() ?: "{}")
+            val project = repository.getProject(job.projectId) ?: throw ExportCancelled()
+            require(request.getString("jobId") == jobId && request.getString("projectId") == project.id)
+            val spec = parseExportSpec(request)
+            coroutineScope {
+                val export = async {
+                    if (job.outputFilesJson != "[]" || job.workId == null) JobRecovery.mutex.withLock {
+                        val current = repository.getJob(jobId)?.takeIf { it.owned() } ?: throw ExportCancelled()
+                        val recovered = reconcilePublished(applicationContext, current)
+                        if (recovered != current) {
+                            repository.saveJob(recovered)
+                            return@async
+                        }
+                    }
+                    check(spec.sourceUri == project.sourceUri && spec.endMs <= project.durationMs &&
+                        (!request.has("sourceKey") || request.optString("sourceKey") == project.sourceKey)) {
+                        "The source changed. Open the project and choose the original video."
+                    }
+                    val rows = repository.observeJobs(project.id).first()
+                    val parent = rows.firstOrNull { it.kind == "studio" && jobId in it.exportIds() }
+                    val batch = parent?.batchSummary(rows.associateBy { it.id })
+                    val title = if (parent == null || batch == null) project.name else
+                        "Clip ${parent.exportIds().indexOf(jobId) + 1} of ${batch.total} · ${batch.saved} saved"
+                    val stage = render(jobId, request, spec, title)
+                    publishVideo(stage, project.name, jobId)
+                }
+                val cancellation = launch {
+                    repository.observeJobs(project.id).collect { rows ->
+                        val saved = rows.firstOrNull { it.id == jobId }
+                        if (saved == null || saved.status == "cancelled" || saved.workId != null && saved.workId != idForWorker) {
+                            export.cancel(ExportCancelled())
+                        }
+                    }
+                }
+                try {
+                    export.await()
+                } finally {
+                    cancellation.cancelAndJoin()
+                }
+            }
+            legacy?.delete()
+        } catch (_: ExportCancelled) {
+            currentCoroutineContext().ensureActive()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            requestFile.delete()
-            return failRequest("Export request could not be read.")
-        }
-
-        val jobId = request.optString("jobId")
-        val projectId = request.optString("projectId")
-        val project = repository.getProject(projectId)
-        if (jobId.isBlank() || (savedJobId != null && savedJobId != jobId) || project == null) {
-            requestFile.delete()
-            return failRequest("The source project is no longer available.")
-        }
-
-        return coroutineScope {
-            val export = async { render(requestFile, request, project, jobId) }
-            val cancellation = launch {
-                repository.observeJobs(projectId).collect { jobs ->
-                    val saved = jobs.firstOrNull { it.id == jobId }
-                    if (saved == null || saved.status == "cancelled") {
-                        export.cancel(ExportCancelled())
-                    }
-                }
+            currentCoroutineContext().ensureActive()
+            val full = error.isStorageFull()
+            val retry = !full && shouldRetryExport(error, runAttemptCount)
+            val message = when {
+                full -> "Storage is full. Free space and retry this clip."
+                retry && error is ExportException -> "Video encoding stopped. Hooky will retry this clip once."
+                retry -> "Temporary storage error. Hooky will retry this clip automatically."
+                error is SecurityException || error is java.io.FileNotFoundException ->
+                    "Hooky can’t open the video. Choose it again and check storage access."
+                error is org.json.JSONException || error is IllegalArgumentException ->
+                    "These export settings are incomplete. Open the project and export the clip again."
+                error is IllegalStateException && error.message?.startsWith("The source changed") == true -> error.message!!
+                error is IOException -> "Couldn’t save the video. Check storage and retry this clip."
+                else -> "Couldn’t encode this clip. Check the source and try again on a device with a 1080p H.264 encoder."
             }
             try {
-                export.await()
-            } catch (_: ExportCancelled) {
-                // Completing this queue node lets the next selected clip continue.
-                Result.success(workDataOf(KEY_JOB_ID to jobId))
-            } finally {
-                cancellation.cancelAndJoin()
-            }
-        }
-    }
-
-    private suspend fun render(requestFile: File, request: JSONObject, project: ProjectRecord, jobId: String): Result {
-        val projectId = project.id
-
-        val stagingFile = File(applicationContext.cacheDir, "exports/$jobId.partial.mp4")
-        var keepRequestForRetry = false
-        var publishedExport: PublishedExport? = null
-        return try {
-            val spec = parseExportSpec(request)
-            updateJob(jobId, projectId) { copy(status = "running", message = "Preparing video…") }
-            setForeground(createForegroundInfo(project.name, 0, jobId))
-
-            val progressUpdates = Channel<MediaExportProgress>(Channel.CONFLATED)
-            coroutineScope {
-                val progressWriter = launch {
-                    var lastPercent = -1
-                    for (progress in progressUpdates) {
-                        val percent = progress.percent.coerceIn(0, 100)
-                        if (percent == lastPercent) continue
-                        lastPercent = percent
-                        val message = if (progress.state == MediaExportProgress.State.COMPLETE) {
-                            "Export complete"
-                        } else {
-                            "Exporting video · $percent%"
+                JobRecovery.mutex.withLock {
+                    repository.getJob(jobId)?.takeIf { it.owned() }?.let {
+                        val state = when {
+                            retry -> "retrying"
+                            it.outputFilesJson != "[]" -> "unavailable"
+                            else -> "failed"
                         }
-                        updateJob(jobId, projectId) {
-                            copy(status = "running", progress = percent / 100f, message = message)
-                        }
-                        setProgress(workDataOf(KEY_PERCENT to percent, KEY_JOB_ID to jobId))
-                        if (progress.state != MediaExportProgress.State.COMPLETE) {
-                            setForeground(createForegroundInfo(project.name, percent, jobId))
-                        }
+                        repository.saveJob(it.copy(status = state, message = message))
+                        if (retry) return@withContext Result.retry()
                     }
                 }
-
-                try {
-                    MediaExporter(applicationContext).export(spec, stagingFile) { progressUpdates.trySend(it) }
-                } finally {
-                    progressUpdates.close()
-                    progressWriter.join()
-                }
+            } catch (_: android.database.sqlite.SQLiteFullException) {
+                if (runAttemptCount == 0) return@withContext Result.retry()
             }
-
-            val published = publishVideo(stagingFile, project.name, jobId)
-            publishedExport = published
-            val completed = updateJob(jobId, projectId) {
-                copy(
-                    status = "completed",
-                    progress = 1f,
-                    message = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) "Saved to Movies/Hooky" else "Ready to share",
-                    outputFilesJson = JSONArray().put(published.uri.toString()).toString(),
-                )
-            }
-            if (!completed) throw ExportCancelled()
-            Result.success(workDataOf(KEY_JOB_ID to jobId, KEY_OUTPUT_URI to published.uri.toString()))
-        } catch (error: CancellationException) {
-            withContext(NonCancellable) {
-                stagingFile.delete()
-                publishedExport?.let(::deletePublished)
-                runCatching {
-                    repository.getJob(jobId)?.let { job ->
-                        repository.saveJob(job.copy(status = "cancelled", message = "Export cancelled", progress = 0f))
-                    }
-                }
-            }
-            throw error
-        } catch (error: Exception) {
-            stagingFile.delete()
-            publishedExport?.let(::deletePublished)
-            val retryable = error is IOException && runAttemptCount < MAX_AUTOMATIC_RETRIES
-            val message = error.message?.take(MAX_ERROR_LENGTH)?.ifBlank { null } ?: "Export failed. Try again."
-            runCatching {
-                updateJob(jobId, projectId) {
-                    copy(
-                        status = if (retryable) "retrying" else "failed",
-                        message = if (retryable) "Retrying after a temporary file error…" else message,
-                    )
-                }
-            }
-            keepRequestForRetry = retryable
-            // The Room record carries per-clip failure; failing the chain would block later clips.
-            if (retryable) Result.retry() else Result.success(workDataOf(KEY_JOB_ID to jobId, KEY_ERROR to message))
-        } finally {
-            stagingFile.delete()
-            if (!keepRequestForRetry) requestFile.delete()
+            return@withContext Result.success(workDataOf(KEY_JOB_ID to jobId, KEY_ERROR to message))
         }
+        val result = repository.getJob(jobId)
+        val output = result?.takeIf { it.verified && it.status == "completed" }?.let { JSONArray(it.outputFilesJson).getString(0) }
+        Result.success(workDataOf(KEY_JOB_ID to jobId, KEY_OUTPUT_URI to output))
     }
 
-    private suspend fun failRequest(message: String): Result {
-        val jobId = inputData.getString(KEY_REQUEST_JOB_ID)
-        jobId?.let { id ->
-            jobStateMutex.withLock {
-                repository.getJob(id)?.takeUnless { it.status == "cancelled" }?.let { job ->
-                    repository.saveJob(job.copy(status = "failed", message = message))
-                }
-            }
-        }
-        return Result.success(workDataOf(KEY_JOB_ID to jobId, KEY_ERROR to message))
-    }
-
-    private suspend fun updateJob(
-        jobId: String,
-        projectId: String,
-        transform: JobRecord.() -> JobRecord,
-    ): Boolean = jobStateMutex.withLock {
-        val job = repository.getJob(jobId) ?: return@withLock false
-        if (job.projectId != projectId || job.status == "cancelled") return@withLock false
+    private suspend fun updateJob(jobId: String, transform: JobRecord.() -> JobRecord) = JobRecovery.mutex.withLock {
+        val job = repository.getJob(jobId)?.takeIf { it.owned() } ?: throw ExportCancelled()
         repository.saveJob(job.transform())
-        true
     }
 
-    private suspend fun publishVideo(source: File, title: String, jobId: String): PublishedExport {
-        val resolver = applicationContext.contentResolver
-        val fileName = "${safeFileName(title)}-$jobId.mp4"
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return withContext(Dispatchers.IO) {
-                val outputDirectory = File(
-                    applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(applicationContext.filesDir, "exports"),
-                    "Hooky",
-                )
-                check(outputDirectory.isDirectory || outputDirectory.mkdirs()) { "Unable to create the export folder." }
-                val output = File(outputDirectory, fileName)
-                val temporary = File(outputDirectory, ".$fileName.partial")
+    private suspend fun render(jobId: String, request: JSONObject, spec: MediaExportSpec, title: String): File {
+        val directory = if (Build.VERSION.SDK_INT >= 29) File(applicationContext.cacheDir, "exports")
+        else File(applicationContext.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: File(applicationContext.filesDir, "exports"), "Hooky")
+        val stage = File(directory, "$jobId-$id-${java.util.UUID.randomUUID()}.mp4")
+        val abandoned = request.optString("staging")
+        val previous = request.optString("encodedFile")
+        request.put("staging", stage.name)
+        updateJob(jobId) {
+            copy(status = "running", workId = idForWorker, message = "Preparing video…", progress = -1f,
+                requestJson = request.toString())
+        }
+        setForeground(createForegroundInfo(title, 0, jobId, "Preparing video…"))
+        fun owns(name: String) = name.startsWith("$jobId-") && '/' !in name && name.endsWith(".mp4")
+        if (owns(abandoned) && abandoned != previous) File(directory, abandoned).delete()
+        if (owns(previous)) {
+            val ready = File(directory, previous)
+            if (ready.isFile && verifyExport(applicationContext, Uri.fromFile(ready), spec,
+                    request.opt("requiresAudio") as? Boolean, request.optLong("encodedBytes")) == ExportCheck.VALID) return ready
+        }
+        var retained = false
+        try {
+            val updates = Channel<MediaExportProgress>(Channel.CONFLATED)
+            val audio = coroutineScope {
+                val writer = launch {
+                    var last = 0
+                    for (progress in updates) {
+                        val percent = progress.percent
+                        if (percent <= last) continue
+                        last = percent
+                        val message = if (percent == 99) "Checking video…" else "Exporting video · $percent%"
+                        updateJob(jobId) { copy(progress = percent / 100f, message = message) }
+                        setProgress(workDataOf(KEY_PERCENT to percent, KEY_JOB_ID to jobId))
+                        setForeground(createForegroundInfo(title, percent, jobId, message))
+                    }
+                }
                 try {
-                    if (output.exists()) throw IOException("An export with this name already exists.")
-                    source.inputStream().buffered().use { input ->
-                        temporary.outputStream().buffered().use { sink ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                sink.write(buffer, 0, count)
-                            }
-                            sink.flush()
-                        }
-                    }
-                    if (!temporary.renameTo(output)) throw IOException("Unable to finish saving the export.")
-                    val uri = try {
-                        FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.fileprovider", output)
-                    } catch (error: Exception) {
-                        output.delete()
-                        throw error
-                    }
-                    PublishedExport(uri, output)
+                    MediaExporter(applicationContext).export(spec, stage) { updates.trySend(it) }
                 } finally {
-                    temporary.delete()
+                    updates.close()
+                    writer.join()
                 }
             }
+            request.remove("staging")
+            request.put("encodedFile", stage.name).put("encodedBytes", stage.length()).put("requiresAudio", audio)
+            withContext(NonCancellable) {
+                updateJob(jobId) { copy(requestJson = request.toString()) }
+                retained = true
+            }
+            return stage
+        } finally {
+            if (!retained) stage.delete()
         }
+    }
 
-        val details = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Hooky")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+    private suspend fun publishVideo(source: File, title: String, jobId: String) {
+        val resolver = applicationContext.contentResolver
+        val destination = if (Build.VERSION.SDK_INT < 29) {
+            FileProvider.getUriForFile(applicationContext, "${applicationContext.packageName}.fileprovider", source)
+        } else {
+            val details = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, "${safeFileName(title)}-$jobId.mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Hooky")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), details)
+                ?: throw IOException("Storage unavailable")
         }
-        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val destination = resolver.insert(collection, details) ?: throw IOException("Unable to add the export to device storage.")
+        var recorded = false
         try {
-            withContext(Dispatchers.IO) {
-                resolver.openOutputStream(destination, "w")?.use { output ->
-                    source.inputStream().buffered().use { input ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            if (Build.VERSION.SDK_INT >= 29) {
+                resolver.openOutputStream(destination, "w")?.use { sink ->
+                    source.inputStream().use { input ->
+                        val buffer = ByteArray(128 * 1024)
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val count = input.read(buffer)
                             if (count < 0) break
-                            output.write(buffer, 0, count)
+                            sink.write(buffer, 0, count)
                         }
-                        output.flush()
                     }
-                } ?: throw IOException("Unable to write the export to device storage.")
+                } ?: throw IOException("Storage unavailable")
             }
-            val visible = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-            if (resolver.update(destination, visible, null, null) != 1) {
-                throw IOException("Unable to finish saving the export.")
+            currentCoroutineContext().ensureActive()
+            // Commit the URI before lifting IS_PENDING. A restart can finish the same publication.
+            withContext(NonCancellable) {
+                JobRecovery.mutex.withLock {
+                    val job = repository.getJob(jobId)?.takeIf { it.owned() } ?: throw ExportCancelled()
+                    val receipt = job.copy(outputFilesJson = JSONArray().put(destination.toString()).toString())
+                    repository.saveJob(receipt)
+                    recorded = true
+                    val result = reconcilePublished(applicationContext, receipt)
+                    repository.saveJob(result)
+                    if (result.verified && Build.VERSION.SDK_INT >= 29) source.delete()
+                }
             }
-            return PublishedExport(destination)
-        } catch (error: Exception) {
-            resolver.delete(destination, null, null)
-            throw error
-        }
-    }
-
-    private fun deletePublished(published: PublishedExport) {
-        runCatching {
-            if (published.privateFile != null) published.privateFile.delete()
-            else applicationContext.contentResolver.delete(published.uri, null, null)
+        } finally {
+            if (!recorded && Build.VERSION.SDK_INT >= 29) runCatching { resolver.delete(destination, null, null) }
         }
     }
 
@@ -302,7 +280,7 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
         .ifBlank { "Hooky clip" }
         .replace(' ', '-')
 
-    private fun createForegroundInfo(projectName: String, percent: Int, jobId: String): ForegroundInfo {
+    private fun createForegroundInfo(projectName: String, percent: Int, jobId: String, message: String): ForegroundInfo {
         val notificationManager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             notificationManager.createNotificationChannel(
@@ -313,15 +291,16 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
             applicationContext,
             0,
             Intent(applicationContext, ExportCancellationReceiver::class.java)
-                .setData(Uri.parse("hooky://export/$jobId"))
+                .setData(Uri.parse("hooky://export/$jobId/$idForWorker/$runAttemptCount"))
+                .putExtra("workId", idForWorker)
                 .putExtra(KEY_JOB_ID, jobId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(applicationContext, NOTIFICATION_CHANNEL)
             .setSmallIcon(R.drawable.ic_hooky)
             .setContentTitle(projectName.ifBlank { "Hooky export" })
-            .setContentText("Exporting video · ${percent.coerceIn(0, 100)}%")
-            .setProgress(100, percent.coerceIn(0, 100), false)
+            .setContentText(message)
+            .setProgress(100, percent, percent == 0 || percent == 99)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
             .build()
@@ -346,127 +325,108 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
         private const val NOTIFICATION_CHANNEL = "hooky_exports"
         private const val NOTIFICATION_ID = 4107
         private const val REQUEST_DIRECTORY = "work-requests"
-        private const val MAX_AUTOMATIC_RETRIES = 1
-        private const val MAX_ERROR_LENGTH = 300
         private const val QUEUE_NAME = "hooky-video-exports"
-        private val queueMutex = Mutex()
-        private val jobStateMutex = Mutex()
-
-        suspend fun enqueue(
-            context: Context,
-            repository: HookyRepository,
-            project: ProjectRecord,
-            spec: MediaExportSpec,
-        ): String = enqueueBatch(context, repository, project, listOf(spec)).single()
+        suspend fun enqueue(context: Context, repository: HookyRepository, project: ProjectRecord, spec: MediaExportSpec) =
+            enqueueBatch(context, repository, project, listOf(spec)).single()
 
         suspend fun enqueueBatch(
             context: Context,
             repository: HookyRepository,
             project: ProjectRecord,
             specs: List<MediaExportSpec>,
-            reuseCompleted: Boolean = false,
+            reuseCompleted: Boolean = true,
+            parent: JobRecord? = null,
+            retryId: String? = null,
         ): List<String> = withContext(Dispatchers.IO) {
-            require(specs.isNotEmpty() && specs.size <= 50) { "Choose between 1 and 50 clips to export." }
-            requireNotNull(project.sourceUri) { "This project no longer has a local video." }
-            require(specs.all { it.sourceUri == project.sourceUri && it.endMs <= project.durationMs }) {
+            require(specs.size in 1..50) { "Choose between 1 and 50 clips to export." }
+            val uri = requireNotNull(project.sourceUri) { "Choose the original video again." }
+            require(specs.all { it.sourceUri == uri && it.endMs <= project.durationMs }) {
                 "Every clip must belong to this source and fit within its duration."
             }
             val selected = specs.map(MediaExportSpec::withDraftDuration).distinct()
-            queueMutex.withLock {
-                val existing = repository.observeJobs(project.id).first()
-                    .filter { it.kind == "export" && (it.status in setOf("queued", "running", "retrying") || (reuseCompleted && it.status == "completed")) }
-                    .mapNotNull { job ->
-                        runCatching { parseExportSpec(JSONObject(requireNotNull(job.requestJson))) to job.id }.getOrNull()
-                    }.toMap()
-                val appContext = context.applicationContext
-                val requestDirectory = File(appContext.filesDir, REQUEST_DIRECTORY)
-                check(requestDirectory.isDirectory || requestDirectory.mkdirs()) { "Unable to prepare the export request." }
-                val prepared = mutableListOf<PendingExport>()
-                val jobIds = mutableMapOf<MediaExportSpec, String>()
-                try {
-                    selected.forEach { spec ->
-                        val activeJob = existing[spec]
-                        if (activeJob != null) {
-                            jobIds[spec] = activeJob
-                            return@forEach
-                        }
-                        val jobId = UUID.randomUUID().toString()
-                        val requestFile = File(requestDirectory, "$jobId.json")
-                        val temporaryRequest = File(requestDirectory, "$jobId.tmp")
-                        val request = exportRequest(project.id, jobId, spec)
-                        try {
-                            temporaryRequest.writeText(request.toString(), Charsets.UTF_8)
-                            check(temporaryRequest.renameTo(requestFile)) { "Unable to save the export request." }
-                        } finally {
-                            temporaryRequest.delete()
-                        }
-                        val work = OneTimeWorkRequestBuilder<MediaExportWorker>()
-                            .setInputData(workDataOf(KEY_REQUEST_FILE to requestFile.absolutePath, KEY_REQUEST_JOB_ID to jobId))
-                            .addTag(jobId)
-                            .addTag(QUEUE_NAME)
-                            .build()
-                        val job = JobRecord(
-                            id = jobId,
-                            projectId = project.id,
-                            kind = "export",
-                            status = "queued",
-                            message = "Waiting to export",
-                            requestJson = request.toString(),
-                        )
-                        prepared += PendingExport(requestFile, work, job)
-                        repository.saveJob(job)
-                        jobIds[spec] = jobId
-                    }
-                    if (prepared.isNotEmpty()) {
-                        var chain = WorkManager.getInstance(appContext).beginUniqueWork(
-                            QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, prepared.first().work,
-                        )
-                        prepared.drop(1).forEach { chain = chain.then(it.work) }
-                        chain.enqueue().result.get()
-                    }
-                    selected.map { jobIds.getValue(it) }
-                } catch (error: Exception) {
-                    withContext(NonCancellable) {
-                        prepared.forEach { pending ->
-                            pending.requestFile.delete()
-                            repository.getJob(pending.job.id)?.let { job ->
-                                repository.saveJob(job.copy(status = "failed", message = "Export could not be queued. Try again."))
-                            }
-                        }
-                    }
-                    throw error
+            JobRecovery.mutex.withLock {
+                val rows = repository.observeJobs(project.id).first()
+                val studio = parent?.let { expected ->
+                    rows.firstOrNull { it.id == expected.id && it.active && it.workId == expected.workId }
+                        ?: throw CancellationException("Studio stopped")
                 }
-            }
-        }
-
-        suspend fun retry(
-            context: Context,
-            repository: HookyRepository,
-            project: ProjectRecord,
-            failedJob: JobRecord,
-        ): String = withContext(Dispatchers.IO) {
-            require(failedJob.kind == "export" && failedJob.projectId == project.id) {
-                "Choose the failed export from this project."
-            }
-            val savedRequest = failedJob.requestJson?.let(::JSONObject)
-                ?: throw IllegalStateException("This export has no saved settings. Open the project and export it again.")
-            require(savedRequest.optString("projectId") == project.id) {
-                "The saved export request no longer matches this project."
-            }
-            require(savedRequest.optString("sourceUri") == project.sourceUri) {
-                "The saved export used a different source video."
-            }
-            enqueue(context, repository, project, parseExportSpec(savedRequest))
-        }
-
-        suspend fun cancel(context: Context, jobId: String) {
-            val appContext = context.applicationContext
-            val repository = (appContext as HookyApplication).repository
-            withContext(Dispatchers.IO) {
-                jobStateMutex.withLock {
-                    repository.getJob(jobId)?.takeIf { it.status in setOf("queued", "running", "retrying") }?.let { job ->
-                        repository.saveJob(job.copy(status = "cancelled", message = "Export cancelled", progress = 0f))
+                val existing = rows.filter { it.kind == "export" }.mapNotNull { job ->
+                    val request = runCatching { JSONObject(requireNotNull(job.requestJson)) }.getOrNull() ?: return@mapNotNull null
+                    if (request.optString("jobId") != job.id || request.optString("projectId") != project.id) return@mapNotNull null
+                    var spec = runCatching { parseExportSpec(request) }.getOrNull() ?: return@mapNotNull null
+                    if (request.has("sourceKey")) {
+                        if (request.optString("sourceKey") != project.sourceKey) return@mapNotNull null
+                        spec = spec.copy(sourceUri = uri)
                     }
+                    spec to job
+                }.groupBy({ it.first }, { it.second })
+                val pending = mutableListOf<JobRecord>()
+                val work = mutableListOf<OneTimeWorkRequest>()
+                val ids = selected.map { spec ->
+                    val matches = existing[spec].orEmpty()
+                    if (retryId != null) require(matches.any { it.id == retryId }) { "Check the source before retrying." }
+                    val job = matches.firstOrNull { it.active } ?: matches.firstOrNull { it.id == retryId }
+                        ?: matches.firstOrNull { it.status == "completed" || it.status == "unavailable" } ?: matches.firstOrNull()
+                    var current = job?.let { JobRecovery.inspect(context, repository, it) }
+                    if (current?.active == true) return@map current.id
+                    if (current != null && reuseCompleted && (current.status == "completed" || current.outputFilesJson != "[]")) {
+                        val checked = if (current.status == "completed") JobRecovery.checked(context, current)
+                            else reconcilePublished(context, current)
+                        if (checked != current) repository.saveJob(checked)
+                        if (checked.verified) return@map checked.id
+                        current = checked
+                    }
+                    if (current != null && (current.status == "unavailable" || studio != null &&
+                        (current.status == "cancelled" || current.outputFilesJson != "[]"))) return@map current.id
+                    val row = current?.takeUnless { it.status == "completed" } ?: JobRecord(projectId = project.id, kind = "export")
+                    val request = row.requestJson?.let(::JSONObject) ?: exportRequest(project.id, row.id, spec)
+                    request.remove("verifiedDigest")
+                    request.put("sourceUri", uri).put("sourceKey", project.sourceKey)
+                    val node = OneTimeWorkRequestBuilder<MediaExportWorker>()
+                        .setInputData(workDataOf(KEY_REQUEST_JOB_ID to row.id)).addTag(row.id).addTag(QUEUE_NAME).build()
+                    work += node
+                    pending += row.copy(status = "queued", workId = node.id.toString(), progress = -1f, verified = false,
+                        outputFilesJson = "[]", requestJson = request.toString(), updatedAt = System.currentTimeMillis(),
+                        message = if (work.size > 1) "Waiting for an earlier clip" else "Waiting to export")
+                    row.id
+                }
+                if (studio != null) {
+                    val request = JSONObject(requireNotNull(studio.requestJson)).put("exportJobs", JSONArray(ids))
+                    pending += studio.copy(status = "completed", requestJson = request.toString(), progress = 1f,
+                        message = "Clips ready for review", updatedAt = System.currentTimeMillis())
+                }
+                if (pending.isNotEmpty()) repository.saveBatch(pending)
+                if (work.isNotEmpty()) {
+                    try {
+                        var chain = WorkManager.getInstance(context).beginUniqueWork(
+                            QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, work.first(),
+                        )
+                        work.drop(1).forEach { chain = chain.then(it) }
+                        chain.enqueue().result.get()
+                    } catch (error: Exception) {
+                        withContext(NonCancellable) {
+                            pending.filter { it.active }.forEach { JobRecovery.inspect(context, repository, it) }
+                        }
+                        throw error
+                    }
+                }
+                ids
+            }
+        }
+
+        suspend fun retry(context: Context, repository: HookyRepository, project: ProjectRecord, failedJob: JobRecord): String {
+            require(failedJob.kind == "export" && failedJob.projectId == project.id)
+            val request = JSONObject(requireNotNull(failedJob.requestJson) { "Open the project and choose the export settings again." })
+            val spec = parseExportSpec(request).copy(sourceUri = requireNotNull(project.sourceUri))
+            return enqueueBatch(context, repository, project, listOf(spec), retryId = failedJob.id).single()
+        }
+
+        suspend fun cancel(context: Context, jobId: String, workId: String? = null) {
+            val repository = (context.applicationContext as HookyApplication).repository
+            JobRecovery.mutex.withLock {
+                val job = repository.getJob(jobId) ?: return
+                if (job.kind == "export" && job.active && (workId == null || job.workId == workId)) {
+                    repository.saveJob(job.copy(status = "cancelled", message = "Export stopped"))
                 }
             }
         }
@@ -508,7 +468,7 @@ private fun exportRequest(projectId: String, jobId: String, spec: MediaExportSpe
     })
 }
 
-private fun parseExportSpec(request: JSONObject): MediaExportSpec {
+internal fun parseExportSpec(request: JSONObject): MediaExportSpec {
     val captionsArray = request.optJSONArray("captions") ?: JSONArray()
     val captions = List(captionsArray.length()) { index ->
         val cue = captionsArray.getJSONObject(index)

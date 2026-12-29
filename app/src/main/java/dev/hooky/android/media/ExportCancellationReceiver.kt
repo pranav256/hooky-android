@@ -16,7 +16,9 @@ class ExportCancellationReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                MediaExportWorker.cancel(appContext, jobId)
+                val workId = intent.getStringExtra("workId")
+                if (intent.data?.host == "studio") dev.hooky.android.integration.MakeClipsWorker.cancel(appContext, jobId, workId)
+                else MediaExportWorker.cancel(appContext, jobId, workId)
             } catch (error: Exception) {
                 Log.e("HookyExports", "Unable to cancel export", error)
             } finally {

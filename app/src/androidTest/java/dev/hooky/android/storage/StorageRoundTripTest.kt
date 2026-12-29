@@ -44,6 +44,36 @@ class StorageRoundTripTest {
         ApiKeyStore(secretContext).clear()
     }
 
+    @Test fun fullDatabaseRollsBackBatchAndAllowsRetryAfterSpaceReturns() = runBlocking {
+        // SQLite's page limit applies to one connection. Keep the fixture on a single writer.
+        database.close()
+        database = HookyDatabase.databaseBuilder(context, databaseName)
+            .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build()
+        val repo = HookyRepository(database.projectDao(), database.jobDao())
+        val project = ProjectRecord(name = "Limited storage", topic = "Keep this edit")
+        repo.saveProject(project)
+        val saved = JobRecord(projectId = project.id, kind = "export", status = "completed", verified = true,
+            outputFilesJson = "[\"content://media/42\"]")
+        val pending = JobRecord(projectId = project.id, kind = "export", requestJson = "{}")
+        repo.saveBatch(listOf(saved, pending))
+        val batch = listOf(pending.copy(status = "running"), pending.copy(id = "large", requestJson = "x".repeat(262144)))
+        val db = database.openHelper.writableDatabase
+        val limit = db.maximumSize
+        check(db.setMaximumSize(db.pageSize) < 262144)
+        try {
+            repo.saveBatch(batch)
+            error("Expected a full database")
+        } catch (error: android.database.sqlite.SQLiteFullException) {
+            assertTrue(error.isStorageFull())
+        } finally { db.setMaximumSize(limit) }
+        assertEquals(pending, repo.getJob(pending.id))
+        assertNull(repo.getJob("large"))
+        repo.saveBatch(batch)
+        assertEquals(batch.last(), repo.getJob("large"))
+        assertEquals(saved, repo.getJob(saved.id))
+        assertEquals(project.topic, repo.getProject(project.id)?.topic)
+    }
+
     @Test
     fun projectAndJobFieldsRoundTripAndUpsert() = runBlocking {
         val project = ProjectRecord(
@@ -191,7 +221,12 @@ class StorageRoundTripTest {
     }
 
     @Test
-    fun versionTwoJobsMigrateWithEmptyRetryRequest() = runBlocking {
+    fun versionTwoJobsMigrateWithEmptyRetryRequest() = migrateJob(2)
+
+    @Test
+    fun versionFourRetainsRetrySettingsAndManualEdits() = migrateJob(4)
+
+    private fun migrateJob(version: Int) = runBlocking {
         database.close()
         context.deleteDatabase(databaseName)
         val legacy = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(databaseName), null)
@@ -211,7 +246,13 @@ class StorageRoundTripTest {
             legacy.execSQL("CREATE INDEX index_jobs_projectId ON jobs(projectId)")
             legacy.execSQL("INSERT INTO projects VALUES ('v2-project','Existing export','content://video/2',NULL,'v2.mp4',90000,'video/mp4',1920,1080,1024,'','portrait',0.5,0.5,'default','[]','[]',1000)")
             legacy.execSQL("INSERT INTO jobs VALUES ('v2-job','v2-project','export','failed',0.4,'Encoder failed','[]',1000,1001)")
-            legacy.version = 2
+            if (version == 4) {
+                legacy.execSQL("ALTER TABLE jobs ADD COLUMN requestJson TEXT")
+                legacy.execSQL("ALTER TABLE projects ADD COLUMN sourceCaptionsJson TEXT NOT NULL DEFAULT '[]'")
+                legacy.execSQL("UPDATE projects SET sourceCaptionsJson = '[1]', captionEditsJson = '[2]', cropX = 0.25")
+                legacy.execSQL("UPDATE jobs SET requestJson = '{}'")
+            }
+            legacy.version = version
         } finally {
             legacy.close()
         }
@@ -219,7 +260,16 @@ class StorageRoundTripTest {
         database = HookyDatabase.databaseBuilder(context, databaseName).build()
         val migrated = database.jobDao().get("v2-job")
         assertEquals("failed", migrated?.status)
-        assertNull(migrated?.requestJson)
+        assertEquals(if (version == 4) "{}" else null, migrated?.requestJson)
+        assertNull(migrated?.workId)
+        assertFalse(requireNotNull(migrated).verified)
+        if (version == 4) {
+            val project = requireNotNull(database.projectDao().get("v2-project"))
+            assertEquals("[1]", project.sourceCaptionsJson)
+            assertEquals("[2]", project.captionEditsJson)
+            assertEquals(0.25f, project.cropX)
+            assertNull(project.sourceKey)
+        }
     }
 
     @Test
