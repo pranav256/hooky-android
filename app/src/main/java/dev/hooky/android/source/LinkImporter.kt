@@ -85,8 +85,7 @@ internal object LinkImporter {
                 title = info.name
                 check(info.duration > 0 && info.duration * 1000L <= SourceImporter.MAX_DURATION_MS) { "Choose a completed video of at most 24 hours." }
                 val adaptive = info.videoOnlyStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == StreamFormat.MPEG_4 }
-                    .filter { it.height in 1..144 }
-                    .maxByOrNull { it.height }
+                    .selectDownloadStream { it.height }
                 val audio = info.audioStreams.firstOrNull { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == StreamFormat.M4A }
                 if (adaptive != null && audio != null) {
                     val videoFile = File(directory, "video-${adaptive.id.filter(Char::isLetterOrDigit)}.part")
@@ -99,8 +98,8 @@ internal object LinkImporter {
                     mux(videoFile, audioFile, temporary)
                     candidate = temporary
                 } else {
-                    val stream = info.videoStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == StreamFormat.MPEG_4 && it.height in 1..144 }
-                        .maxByOrNull { it.height }
+                    val stream = info.videoStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.format == StreamFormat.MPEG_4 }
+                        .selectDownloadStream { it.height }
                         ?: throw IOException("This YouTube video has no supported download. Choose its local video instead.")
                     download(stream.content, downloaded, context, "Video", onProgress, "${info.id}/video/${stream.id}")
                 }
