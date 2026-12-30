@@ -151,7 +151,8 @@ internal fun visibleCaptionBlocks(
 }
 
 internal fun activeCaptionIndexAt(cues: List<CaptionCueUi>, sourceTimeMs: Long): Int? =
-    cues.indexOfFirst { sourceTimeMs >= it.startMs && sourceTimeMs < it.endMs }.takeIf { it >= 0 }
+    cues.indexOfLast { it.text.isNotBlank() && sourceTimeMs >= it.startMs && sourceTimeMs < it.endMs }
+        .takeIf { it >= 0 }
 
 @Composable
 internal fun EditorTimeline(

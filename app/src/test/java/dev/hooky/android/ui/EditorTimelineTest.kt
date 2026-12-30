@@ -53,6 +53,31 @@ class EditorTimelineTest {
     }
 
     @Test
+    fun activeCaptionFollowsTheRenderedPhraseWhenCuesOverlap() {
+        val cues = listOf(
+            CaptionCueUi(0L, 6_000L, "Hello everyone"),
+            CaptionCueUi(2_000L, 4_000L, "Hello everyone welcome back"),
+        )
+
+        assertEquals(0, activeCaptionIndexAt(cues, 1_999L))
+        assertEquals(1, activeCaptionIndexAt(cues, 2_000L))
+        assertEquals(1, activeCaptionIndexAt(cues, 2_500L))
+        assertEquals(0, activeCaptionIndexAt(cues, 4_000L))
+        assertNull(activeCaptionIndexAt(cues, 6_000L))
+    }
+
+    @Test
+    fun activeCaptionSkipsBlankDraftCues() {
+        val cues = listOf(
+            CaptionCueUi(0L, 6_000L, "Hello everyone"),
+            CaptionCueUi(2_000L, 4_000L, " \n\t"),
+        )
+
+        assertEquals(0, activeCaptionIndexAt(cues, 2_500L))
+        assertNull(activeCaptionIndexAt(cues.takeLast(1), 2_500L))
+    }
+
+    @Test
     fun visibleCaptionBlocksAndActiveIndexHandleBoundaries() {
         val cues = listOf(
             CaptionCueUi(1_000L, 2_000L, "Before"),
