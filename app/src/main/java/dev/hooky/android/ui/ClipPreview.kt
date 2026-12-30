@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +54,15 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.hooky.android.media.ExportCaptionCue
+import dev.hooky.android.media.ClipAudioProcessor
+import dev.hooky.android.media.ClipEffects
+import dev.hooky.android.media.SubtitleLayout
 import dev.hooky.android.media.clipVideoEffects
 import dev.hooky.android.source.ImportedSource
 import java.util.Locale
@@ -76,9 +83,13 @@ internal fun ClipPreview(
     modifier: Modifier = Modifier,
     review: ReviewActions? = null,
     onTrim: ((HookSuggestion) -> Unit)? = null,
+    seekPositionMs: Long? = null,
+    seekToken: Int = 0,
+    onPositionChanged: ((Long) -> Unit)? = null,
 ) {
     if (hook.startMs < 0 || hook.endMs <= hook.startMs || hook.endMs > source.durationMs ||
-        source.width <= 0 || source.height <= 0 || hook.cropX !in 0f..1f || hook.cropY !in 0f..1f
+        source.width <= 0 || source.height <= 0 || hook.cropX !in 0f..1f || hook.cropY !in 0f..1f ||
+        hook.subtitleLayout?.validationError() != null || hook.effects.validationError() != null
     ) {
         Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Enter valid clip settings to preview.")
@@ -92,11 +103,24 @@ internal fun ClipPreview(
     val durationMs = hook.endMs - hook.startMs
     val selectedRange = remember(hook.startMs, hook.endMs) { hook.startMs to hook.endMs }
     val captions = remember(selectedRange, hook.captions) { previewCaptionCues(hook) }
-    val effects = remember(source.width, source.height, hook.cropX, hook.cropY, framing, captionStyle, captions) {
-        PreviewEffects(source.width, source.height, framing, hook.cropX, hook.cropY, captionStyle, captions)
+    val effects = remember(source.width, source.height, hook.cropX, hook.cropY, framing, captionStyle, captions, hook.subtitleLayout, hook.effects, durationMs) {
+        PreviewEffects(source.width, source.height, framing, hook.cropX, hook.cropY, captionStyle, captions,
+            hook.subtitleLayout, hook.effects, durationMs)
     }
+    val audioProcessor = remember(source.localUri, hook.id) { ClipAudioProcessor(hook.effects, durationMs) }
+    val currentOnPositionChanged by rememberUpdatedState(onPositionChanged)
+    val currentSeekPositionMs by rememberUpdatedState(seekPositionMs)
     val player = remember(source.localUri, hook.id) {
-        ExoPlayer.Builder(context).build().apply {
+        val renderers = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(audioProcessor))
+                .setEnableFloatOutput(false)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .build()
+        }
+        ExoPlayer.Builder(context, renderers).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
             setVideoEffects(effects.create())
         }
@@ -109,6 +133,12 @@ internal fun ClipPreview(
     var positionMs by remember(player) { mutableLongStateOf(0L) }
     var scrubPositionMs by remember(player) { mutableStateOf<Long?>(null) }
     var seeking by remember(player) { mutableStateOf(true) }
+    fun seekPreview(position: Long) {
+        val bounded = position.coerceIn(0L, durationMs)
+        audioProcessor.seekTo(bounded)
+        player.seekTo(bounded)
+        positionMs = bounded
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -116,10 +146,11 @@ internal fun ClipPreview(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 buffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
                 // Seek the same item when looping so effect timestamps restart with the captions.
-                if (playbackState == Player.STATE_ENDED && player.playWhenReady) player.seekTo(0L)
+                if (playbackState == Player.STATE_ENDED && player.playWhenReady) seekPreview(0L)
             }
             override fun onPlayerError(error: PlaybackException) { failed = true; buffering = false }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                audioProcessor.seekTo(newPosition.positionMs)
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.positionMs != newPosition.positionMs) seeking = true
             }
             override fun onRenderedFirstFrame() {
@@ -145,9 +176,10 @@ internal fun ClipPreview(
         if (effects != activeEffects) {
             delay(120)
             player.setVideoEffects(effects.create())
+            audioProcessor.update(effects.clipEffects, effects.durationMs)
             activeEffects = effects
             // Re-render a paused frame after a crop, style, or caption edit.
-            if (!player.isPlaying) player.seekTo(player.currentPosition)
+            if (!player.isPlaying) seekPreview(player.currentPosition)
         }
     }
     LaunchedEffect(player, selectedRange) {
@@ -168,13 +200,19 @@ internal fun ClipPreview(
         seeking = true
         // Reset the caption clock when a trim changes the source start time.
         player.stop()
+        audioProcessor.seekTo(0L)
         player.setMediaItem(mediaItem)
         player.prepare()
         activeRange = selectedRange
     }
-    LaunchedEffect(player, durationMs) {
+    LaunchedEffect(player, seekToken, activeRange) {
+        // Only explicit seek tokens drive the player; progress callbacks can update the displayed position.
+        if (activeRange == selectedRange) currentSeekPositionMs?.let { seekPreview(it) }
+    }
+    LaunchedEffect(player, selectedRange) {
         while (true) {
             positionMs = player.currentPosition.coerceIn(0L, durationMs)
+            if (activeRange == selectedRange) currentOnPositionChanged?.invoke(positionMs)
             delay(100)
         }
     }
@@ -186,7 +224,7 @@ internal fun ClipPreview(
         Slider(
             value = displayedPosition.toFloat(), onValueChange = { scrubPositionMs = it.toLong() },
             onValueChangeFinished = {
-                scrubPositionMs?.let { player.seekTo(it); positionMs = it }
+                scrubPositionMs?.let { seekPreview(it) }
                 scrubPositionMs = null
             },
             valueRange = 0f..durationMs.toFloat(), enabled = !failed && activeRange == selectedRange,
@@ -229,7 +267,7 @@ internal fun ClipPreview(
                     TextButton(onClick = {
                         failed = false
                         buffering = true
-                        player.seekTo(0L)
+                        seekPreview(0L)
                         player.prepare()
                     }) { Text("Retry preview") }
                 }
@@ -303,7 +341,7 @@ internal fun ClipPreview(
                 TextButton(onClick = toggle, enabled = !failed) {
                     Text(if (playing) "Pause preview" else "Play preview")
                 }
-                TextButton(onClick = { player.seekTo(0L); player.play() }, enabled = !failed) { Text("Restart") }
+                TextButton(onClick = { seekPreview(0L); player.play() }, enabled = !failed) { Text("Restart") }
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${previewTime(displayedPosition)} / ${previewTime(durationMs)}",
@@ -354,9 +392,12 @@ private data class PreviewEffects(
     val cropY: Float,
     val captionStyle: String,
     val captions: List<ExportCaptionCue>,
+    val subtitleLayout: SubtitleLayout?,
+    val clipEffects: ClipEffects,
+    val durationMs: Long,
 ) {
     @androidx.annotation.OptIn(UnstableApi::class)
-    fun create() = clipVideoEffects(width, height, framing, cropX, cropY, captionStyle, captions)
+    fun create() = clipVideoEffects(width, height, framing, cropX, cropY, captionStyle, captions, subtitleLayout, clipEffects, durationMs)
 }
 
 private fun previewTime(timeMs: Long): String = String.format(

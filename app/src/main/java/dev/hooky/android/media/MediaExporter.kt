@@ -43,6 +43,8 @@ data class MediaExportSpec(
     val captionStyle: String = "gold",
     val captions: List<ExportCaptionCue> = emptyList(),
     val draft: Boolean = false,
+    val subtitleLayout: SubtitleLayout? = null,
+    val effects: ClipEffects = ClipEffects(),
 ) {
     init {
         require(startMs >= 0L) { "Clip start must be non-negative." }
@@ -57,15 +59,18 @@ data class MediaExportSpec(
         }
         require(framing in setOf("auto", "center", "fit")) { "Framing must be auto, center, or fit." }
         require(captionStyle.length <= 40 && '\u0000' !in captionStyle) { "Caption style is invalid." }
+        require(subtitleLayout?.validationError() == null) { subtitleLayout?.validationError().orEmpty() }
+        require(effects.validationError() == null) { effects.validationError().orEmpty() }
     }
 
     fun withDraftDuration(): MediaExportSpec {
-        if (effectiveEndMs == endMs) return this
+        val boundedEffects = effects.forDuration(effectiveEndMs - startMs)
+        if (effectiveEndMs == endMs && effects == boundedEffects) return this
         val draftCaptions = captions.mapNotNull { cue ->
-            val clippedEnd = minOf(cue.endMs, DRAFT_DURATION_MS)
+            val clippedEnd = minOf(cue.endMs, effectiveEndMs - startMs)
             if (cue.startMs >= clippedEnd) null else cue.copy(endMs = clippedEnd)
         }
-        return copy(endMs = effectiveEndMs, captions = draftCaptions)
+        return copy(endMs = effectiveEndMs, captions = draftCaptions, effects = boundedEffects)
     }
 
     companion object {
@@ -124,8 +129,12 @@ internal class MediaExporter(context: Context) {
             .build()
         val effects = clipVideoEffects(
             source.width, source.height, clip.framing, clip.cropX, clip.cropY, clip.captionStyle, clip.captions,
+            clip.subtitleLayout, clip.effects, clip.endMs - clip.startMs,
         )
-        val edited = EditedMediaItem.Builder(item).setEffects(Effects(emptyList(), effects)).build()
+        val audioEffects = if (clip.effects.audioVolume != 1f || clip.effects.audioFadeIn > 0f || clip.effects.audioFadeOut > 0f) {
+            listOf(ClipAudioProcessor(clip.effects, clip.endMs - clip.startMs))
+        } else emptyList()
+        val edited = EditedMediaItem.Builder(item).setEffects(Effects(audioEffects, effects)).build()
         withContext(Dispatchers.Main.immediate) {
             val transformer = createTransformer()
             val encoded = CompletableDeferred<ExportResult>()

@@ -57,6 +57,11 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import dev.hooky.android.media.SubtitleLayout
+import dev.hooky.android.media.ClipEffects
+import dev.hooky.android.media.putEditorSettings
+import dev.hooky.android.media.readSubtitleLayout
+import dev.hooky.android.media.readClipEffects
 
 data class HookSuggestion(
     val id: String,
@@ -68,6 +73,8 @@ data class HookSuggestion(
     val cropX: Float = 0.5f,
     val cropY: Float = 0.5f,
     val cover: CoverDesign? = null,
+    val subtitleLayout: SubtitleLayout? = null,
+    val effects: ClipEffects = ClipEffects(),
 )
 
 data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
@@ -1042,6 +1049,7 @@ internal fun encodeSuggestions(hooks: List<HookSuggestion>): String = JSONArray(
             put("id", hook.id); put("title", hook.title); put("reason", hook.reason)
             put("startMs", hook.startMs); put("endMs", hook.endMs); put("cropX", hook.cropX); put("cropY", hook.cropY)
             put("captions", cueArray(hook.captions))
+            putEditorSettings(hook.subtitleLayout, hook.effects)
             hook.cover?.let { cover ->
                 put("cover", JSONObject().put("headline", cover.headline).put("style", cover.style.name).put("framing", cover.framing))
             }
@@ -1060,6 +1068,8 @@ internal fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching
             startMs = value.optLong("startMs"), endMs = value.optLong("endMs"),
             captions = (0 until captions.length()).map { i -> captions.getJSONObject(i).let { CaptionCueUi(it.optLong("startMs"), it.optLong("endMs"), it.optString("text")) } },
             cropX = value.optDouble("cropX", 0.5).toFloat(), cropY = value.optDouble("cropY", 0.5).toFloat(),
+            subtitleLayout = runCatching { value.readSubtitleLayout() }.getOrNull(),
+            effects = runCatching { value.readClipEffects() }.getOrDefault(ClipEffects()),
             cover = value.optJSONObject("cover")?.let { data ->
                 val headline = data.optString("headline").trim().takeIf { it.isNotBlank() } ?: return@let null
                 CoverDesign(headline.coverHeadline(), CoverStyle.entries.find { it.name == data.optString("style") } ?: CoverStyle.Bold,

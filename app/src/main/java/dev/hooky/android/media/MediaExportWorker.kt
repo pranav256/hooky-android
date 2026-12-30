@@ -446,7 +446,7 @@ class MediaExportWorker(context: Context, parameters: WorkerParameters) : Corout
     }
 }
 
-private fun exportRequest(projectId: String, jobId: String, spec: MediaExportSpec) = JSONObject().apply {
+internal fun exportRequest(projectId: String, jobId: String, spec: MediaExportSpec) = JSONObject().apply {
     put("jobId", jobId)
     put("projectId", projectId)
     put("sourceUri", spec.sourceUri)
@@ -457,6 +457,7 @@ private fun exportRequest(projectId: String, jobId: String, spec: MediaExportSpe
     put("cropY", spec.cropY.toDouble())
     put("captionStyle", spec.captionStyle)
     put("draft", spec.draft)
+    putEditorSettings(spec.subtitleLayout, spec.effects)
     put("captions", JSONArray().apply {
         spec.captions.forEach { cue ->
             put(JSONObject().apply {
@@ -488,5 +489,7 @@ internal fun parseExportSpec(request: JSONObject): MediaExportSpec {
         captionStyle = request.optString("captionStyle", "gold"),
         captions = captions,
         draft = request.optBoolean("draft", false),
+        subtitleLayout = request.readSubtitleLayout(),
+        effects = request.readClipEffects(),
     ).withDraftDuration()
 }

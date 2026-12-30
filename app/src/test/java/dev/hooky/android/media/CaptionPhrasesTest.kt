@@ -13,19 +13,26 @@ class CaptionPhrasesTest {
         assertNull(emptyList<ExportCaptionCue>().phraseAt(0))
     }
 
-    @Test fun phrasesPreserveWordsAndStayWithinCueTiming() {
-        val text = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
-        val phrases = captionPhrases(listOf(ExportCaptionCue(1000, 7000, text)))
-        assertEquals(text, phrases.joinToString(" ") { it.text })
-        assertEquals(1000L, phrases.first().startMs)
-        assertEquals(7000L, phrases.last().endMs)
-        assertTrue(phrases.all { it.text.split(' ').size <= 7 })
+    @Test fun suppliedPhrasesKeepTheirTextLineBreaksAndTiming() {
+        val cue = ExportCaptionCue(1000, 7000, "One two three four five six seven\neight nine ten eleven twelve thirteen fourteen fifteen")
+        assertEquals(listOf(cue), captionPhrases(listOf(cue)))
     }
 
-    @Test fun rollingWindowsShowNewWordsAndStopAtTheNextCue() {
-        val phrases = captionPhrases(listOf(ExportCaptionCue(0, 4000, "Hello everyone"), ExportCaptionCue(2000, 6000, "Hello everyone welcome back")))
-        assertEquals(listOf("Hello everyone", "welcome back"), phrases.map { it.text })
-        assertEquals(2000L, phrases.first().endMs)
-        assertTrue(phrases.zipWithNext().all { (a, b) -> a.endMs <= b.startMs })
+    @Test fun overlappingPhrasesKeepWordsAndTheLatestActiveCueWins() {
+        val first = ExportCaptionCue(0, 6000, "Hello everyone")
+        val second = ExportCaptionCue(2000, 4000, "Hello everyone welcome back")
+        val phrases = captionPhrases(listOf(second, first))
+        assertEquals(listOf(first, second), phrases)
+        assertEquals(second, phrases.phraseAt(2000))
+        assertEquals(first, phrases.phraseAt(4000))
+        assertNull(phrases.phraseAt(6000))
+    }
+
+    @Test fun unusableCuesAreSkippedWithoutChangingValidCues() {
+        val cue = ExportCaptionCue(0, 1000, "Still here")
+        assertEquals(listOf(cue), captionPhrases(listOf(
+            ExportCaptionCue(0, 0, "Empty interval"), ExportCaptionCue(3, 1, "Reversed"),
+            ExportCaptionCue(0, 1000, " \n "), cue,
+        )))
     }
 }

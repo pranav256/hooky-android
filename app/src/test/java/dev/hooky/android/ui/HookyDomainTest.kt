@@ -1,6 +1,8 @@
 package dev.hooky.android.ui
 
 import dev.hooky.android.media.ExportCaptionCue
+import dev.hooky.android.media.ClipEffects
+import dev.hooky.android.media.SubtitleLayout
 import dev.hooky.android.storage.ProjectRecord
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,5 +27,21 @@ class HookyDomainTest {
     @Test fun invalidCaptionsAndDuplicateClipsAreRejectedBeforeExport() {
         assertNotNull(HookyDomain.validateProject(project, listOf(clip.copy(endMs = 31_000))))
         assertNotNull(HookyDomain.validateProject(project, listOf(clip, clip)))
+    }
+
+    @Test fun editedSettingsReachExportsAndKeepDistinctVersions() {
+        val edited = clip.copy(id = "edited", subtitleLayout = SubtitleLayout(position = "top"),
+            effects = ClipEffects(zoom = 1.5f, textOverlay = "Title\nline two"))
+        val spec = HookyDomain.exportSpec(project, edited)
+        assertEquals(edited.subtitleLayout, spec.subtitleLayout)
+        assertEquals(edited.effects, spec.effects)
+        assertEquals(listOf(clip, edited), HookyDomain.uniqueExports(project, listOf(clip, edited, edited.copy(id = "duplicate"))))
+        val reset = edited.copy(subtitleLayout = null, effects = ClipEffects())
+        assertEquals(HookyDomain.exportSpec(project, clip), HookyDomain.exportSpec(project, reset))
+    }
+
+    @Test fun invalidEditorSettingsCannotBeExported() {
+        assertNotNull(HookyDomain.validateClip(clip.copy(effects = ClipEffects(audioVolume = Float.NaN)), project.durationMs))
+        assertNotNull(HookyDomain.validateClip(clip.copy(subtitleLayout = SubtitleLayout(position = "left")), project.durationMs))
     }
 }

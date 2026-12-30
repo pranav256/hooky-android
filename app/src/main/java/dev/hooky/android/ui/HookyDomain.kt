@@ -27,7 +27,9 @@ internal object HookyDomain {
         captions = clip.captions.map { cue ->
             ExportCaptionCue(cue.startMs - clip.startMs, cue.endMs - clip.startMs, cue.text)
         },
-    )
+        subtitleLayout = clip.subtitleLayout,
+        effects = clip.effects,
+    ).withDraftDuration()
 
     fun uniqueExports(project: ProjectRecord, clips: List<HookSuggestion>) =
         try {
@@ -66,6 +68,8 @@ internal object HookyDomain {
             return "crop position must be finite and between 0 and 1"
         }
         if (captions.size > MAX_CAPTIONS) return "a clip can contain at most 200 captions"
+        subtitleLayout?.validationError()?.let { return it }
+        effects.validationError()?.let { return it }
         val timings = HashSet<Pair<Long, Long>>(captions.size)
         for (cue in captions) {
             if (cue.startMs < 0L || cue.endMs <= cue.startMs || cue.endMs > sourceDurationMs) {
