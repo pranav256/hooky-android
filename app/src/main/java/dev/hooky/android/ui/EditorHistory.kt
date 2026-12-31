@@ -2,6 +2,8 @@ package dev.hooky.android.ui
 
 import android.content.Context
 import dev.hooky.android.media.ClipEffects
+import dev.hooky.android.media.CaptionWord
+import dev.hooky.android.media.captionAnimations
 import dev.hooky.android.media.SubtitleLayout
 import dev.hooky.android.media.subtitlePresetLayout
 import dev.hooky.android.storage.ProjectRecord
@@ -40,13 +42,15 @@ internal data class CaptionDraft(
     val start: String,
     val end: String,
     val text: String,
+    val words: List<CaptionWord> = emptyList(),
+    val wordIndices: List<Int> = emptyList(),
 ) {
     val startMs: Long? = parseClipTime(start)
     val endMs: Long? = parseClipTime(end)
-    val cue: CaptionCueUi? = if (startMs != null && endMs != null) CaptionCueUi(startMs, endMs, text) else null
+    val cue: CaptionCueUi? = if (startMs != null && endMs != null) CaptionCueUi(startMs, endMs, text, words, wordIndices) else null
 
     fun withCue(cue: CaptionCueUi): CaptionDraft =
-        copy(start = formatClipTime(cue.startMs), end = formatClipTime(cue.endMs), text = cue.text)
+        copy(start = formatClipTime(cue.startMs), end = formatClipTime(cue.endMs), text = cue.text, words = cue.words, wordIndices = cue.wordIndices)
 }
 
 internal data class EditorSnapshot(
@@ -92,7 +96,7 @@ internal data class EditorSnapshot(
                 cropY = hook.cropY.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.5f,
                 captionStyle = project.captionStyle,
                 captions = hook.captions.mapIndexed { index, cue ->
-                    CaptionDraft(index.toLong(), formatClipTime(cue.startMs), formatClipTime(cue.endMs), cue.text)
+                    CaptionDraft(index.toLong(), formatClipTime(cue.startMs), formatClipTime(cue.endMs), cue.text, cue.words, cue.wordIndices)
                 },
                 subtitleLayout = layout,
                 textColorInput = fallbackLayout.textColor,
@@ -225,7 +229,7 @@ internal fun isValidOverlayText(text: String): Boolean =
 internal fun normalizePosition(position: String, fallback: String): String =
     position.trim().lowercase(Locale.ROOT).takeIf { it in VALID_TEXT_POSITIONS } ?: fallback
 
-internal fun clampSubtitleLayout(layout: SubtitleLayout): SubtitleLayout = SubtitleLayout(
+internal fun clampSubtitleLayout(layout: SubtitleLayout): SubtitleLayout = layout.copy(
     fontSize = roundToStep(layout.fontSize, 1f, MIN_SUBTITLE_FONT_SIZE, MAX_SUBTITLE_FONT_SIZE),
     bold = layout.bold,
     textColor = normalizeHexColor(layout.textColor) ?: "#FFFFFF",
@@ -238,7 +242,7 @@ internal fun clampSubtitleLayout(layout: SubtitleLayout): SubtitleLayout = Subti
     marginY = roundToStep(layout.marginY, 0.01f, MIN_SUBTITLE_MARGIN, MAX_SUBTITLE_MARGIN_Y),
 )
 
-internal fun clampClipEffects(effects: ClipEffects): ClipEffects = ClipEffects(
+internal fun clampClipEffects(effects: ClipEffects): ClipEffects = effects.copy(
     zoom = roundToStep(effects.zoom, 0.05f, MIN_EFFECT_ZOOM, MAX_EFFECT_ZOOM),
     brightness = roundToStep(effects.brightness, 0.05f, MIN_EFFECT_BRIGHTNESS, MAX_EFFECT_BRIGHTNESS),
     contrast = roundToStep(effects.contrast, 0.05f, MIN_EFFECT_COLOR_FACTOR, MAX_EFFECT_COLOR_FACTOR),
@@ -289,7 +293,7 @@ internal fun validateSubtitleLayoutInputs(snapshot: EditorSnapshot): String? {
     if (!layout.marginY.isFinite() || layout.marginY !in MIN_SUBTITLE_MARGIN..MAX_SUBTITLE_MARGIN_Y) {
         return "Subtitle vertical margin must be between 4% and 35%."
     }
-    return null
+    return layout.validationError()
 }
 
 internal fun validateEditorSettings(snapshot: EditorSnapshot): String? {
@@ -299,7 +303,7 @@ internal fun validateEditorSettings(snapshot: EditorSnapshot): String? {
     if (effects.textPosition !in VALID_TEXT_POSITIONS) {
         return "Overlay position must be top, middle, or bottom."
     }
-    return null
+    return effects.validationError()
 }
 
 internal fun resolvePreviewRange(
@@ -349,10 +353,10 @@ internal fun encodeSavedSubtitleStyles(styles: List<SavedSubtitleStyle>): String
         val encodedPreset = URLEncoder.encode(style.captionStyle, StandardCharsets.UTF_8.name())
         val layout = style.subtitleLayout?.let(::clampSubtitleLayout)
         if (layout == null) {
-            "v1|$encodedName|$encodedPreset|0"
+            "v2|$encodedName|$encodedPreset|0"
         } else {
             listOf(
-                "v1",
+                "v2",
                 encodedName,
                 encodedPreset,
                 "1",
@@ -366,6 +370,11 @@ internal fun encodeSavedSubtitleStyles(styles: List<SavedSubtitleStyle>): String
                 layout.position,
                 layout.marginX.toString(),
                 layout.marginY.toString(),
+                layout.animation,
+                layout.highlightWords.toString(),
+                layout.highlightColor,
+                URLEncoder.encode(layout.emphasisWords, StandardCharsets.UTF_8.name()),
+                layout.emphasisColor,
             ).joinToString("|")
         }
     }
@@ -374,7 +383,7 @@ internal fun decodeSavedSubtitleStyles(raw: String): List<SavedSubtitleStyle> {
     if (raw.isBlank()) return emptyList()
     return raw.lineSequence().mapNotNull { line ->
         val parts = line.split('|')
-        if (parts.size < 4 || parts[0] != "v1") return@mapNotNull null
+        if (parts.size < 4 || parts[0] !in setOf("v1", "v2")) return@mapNotNull null
         val name = runCatching { URLDecoder.decode(parts[1], StandardCharsets.UTF_8.name()) }.getOrNull()?.trim()
             ?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= MAX_STYLE_NAME_LENGTH && '\u0000' !in it }
             ?: return@mapNotNull null
@@ -384,7 +393,7 @@ internal fun decodeSavedSubtitleStyles(raw: String): List<SavedSubtitleStyle> {
         when (parts[3]) {
             "0" -> SavedSubtitleStyle(name, preset, null)
             "1" -> {
-                if (parts.size != 14) return@mapNotNull null
+                if (parts.size != if (parts[0] == "v2") 19 else 14) return@mapNotNull null
                 val fontSize = parts[4].toFloatOrNull() ?: return@mapNotNull null
                 val bold = parts[5].toBooleanStrictOrNull() ?: return@mapNotNull null
                 val textColor = normalizeHexColor(parts[6]) ?: return@mapNotNull null
@@ -395,6 +404,10 @@ internal fun decodeSavedSubtitleStyles(raw: String): List<SavedSubtitleStyle> {
                 val position = parts[11].takeIf { it in VALID_TEXT_POSITIONS } ?: return@mapNotNull null
                 val marginX = parts[12].toFloatOrNull() ?: return@mapNotNull null
                 val marginY = parts[13].toFloatOrNull() ?: return@mapNotNull null
+                if (parts[0] == "v2" && (parts[14] !in captionAnimations || parts[15].toBooleanStrictOrNull() == null ||
+                        normalizeHexColor(parts[16]) == null || normalizeHexColor(parts[18]) == null)) return@mapNotNull null
+                val emphasis = if (parts[0] == "v2") runCatching { URLDecoder.decode(parts[17], StandardCharsets.UTF_8.name()) }.getOrNull()
+                    ?: return@mapNotNull null else ""
                 SavedSubtitleStyle(
                     name = name,
                     captionStyle = preset,
@@ -410,12 +423,17 @@ internal fun decodeSavedSubtitleStyles(raw: String): List<SavedSubtitleStyle> {
                             position = position,
                             marginX = marginX,
                             marginY = marginY,
+                            animation = parts.getOrNull(14) ?: "none",
+                            highlightWords = parts.getOrNull(15)?.toBooleanStrictOrNull() ?: false,
+                            highlightColor = parts.getOrNull(16)?.let(::normalizeHexColor) ?: "#FFD93D",
+                            emphasisWords = emphasis,
+                            emphasisColor = parts.getOrNull(18)?.let(::normalizeHexColor) ?: "#FFD93D",
                         ),
                     ),
                 )
             }
             else -> null
-        }
+        }?.takeIf { it.subtitleLayout?.validationError() == null }
     }.take(MAX_SAVED_STYLES).toList()
 }
 

@@ -1,10 +1,39 @@
 package dev.hooky.android.ui
 
+import dev.hooky.android.media.CaptionWord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StudioClipsTest {
+    @Test
+    fun actualWordTimingsSurviveSplitMergeShiftAndSafeTrim() {
+        val words = listOf(CaptionWord(1200, 1500, "one"), CaptionWord(2000, 2500, "two"))
+        val cue = CaptionCueUi(1000, 3000, "one two", words)
+        val split = requireNotNull(splitCaption(cue, 3))
+        assertEquals(CaptionCueUi(1000, 2000, "one", words.take(1)), split.first)
+        assertEquals(CaptionCueUi(2000, 3000, "two", words.drop(1)), split.second)
+        assertEquals(words, requireNotNull(mergeCaptions(split.first, split.second)).words)
+        assertEquals(words.map { it.copy(startMs = it.startMs + 100, endMs = it.endMs + 100) },
+            requireNotNull(shiftCaptions(listOf(cue), 100, 5000)).single().words)
+        assertEquals(words, captionsInRange(listOf(cue), 1100, 2700).single().words)
+        assertEquals(words.first().copy(startMs = 1300), captionsInRange(listOf(cue), 1300, 2700).single().words.first())
+    }
+
+    @Test
+    fun splitInsideWordAndTrimRemovingWordsDoNotKeepFalseAlignment() {
+        val words = listOf(CaptionWord(1000, 1500, "one"), CaptionWord(2000, 2500, "two"))
+        val cue = CaptionCueUi(1000, 3000, "one two", words)
+        val split = requireNotNull(splitCaption(cue, 1))
+        assertEquals(emptyList<CaptionWord>(), split.first.words)
+        assertEquals(emptyList<CaptionWord>(), split.second.words)
+        val trimmed = captionsInRange(listOf(cue), 1700, 2700).single()
+        assertEquals(words.drop(1), trimmed.words)
+        assertEquals(listOf(1), trimmed.wordIndices)
+        assertEquals(listOf(1), shiftCaptions(listOf(trimmed), 100, 5000)!!.single().wordIndices)
+        assertEquals(emptyList<CaptionWord>(), captionsInRange(listOf(cue, cue.copy(text = "other text", words = emptyList())), 1700, 2700).single().words)
+    }
+
     @Test
     fun captionsRemainInSourceTimeAndAreClippedAtBothEdges() {
         val cues = listOf(

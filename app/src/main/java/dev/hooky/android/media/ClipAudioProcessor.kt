@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 @UnstableApi
-internal class ClipAudioProcessor(effects: ClipEffects, durationMs: Long) : BaseAudioProcessor() {
+internal class ClipAudioProcessor(effects: ClipEffects, durationMs: Long, private val timelineOffsetMs: Long = 0L) : BaseAudioProcessor() {
     private data class Settings(val effects: ClipEffects, val durationMs: Long)
     private data class Seek(val positionMs: Long)
 
@@ -55,7 +55,7 @@ internal class ClipAudioProcessor(effects: ClipEffects, durationMs: Long) : Base
         inputBuffer.order(ByteOrder.nativeOrder())
         val output = replaceOutputBuffer(inputBuffer.remaining())
         while (inputBuffer.hasRemaining()) {
-            val timeUs = appliedSeek.positionMs * 1_000L + frames * 1_000_000L / format.sampleRate
+            val timeUs = (timelineOffsetMs + appliedSeek.positionMs) * 1_000L + frames * 1_000_000L / format.sampleRate
             val gain = effect.audioVolume * fadeFactor(timeUs, current.durationMs, effect.audioFadeIn, effect.audioFadeOut)
             repeat(format.channelCount) {
                 if (format.encoding == C.ENCODING_PCM_FLOAT) {

@@ -379,9 +379,7 @@ internal fun ClipPreview(
 // Media3 effects start their timeline at the beginning of the clipped item.
 internal fun previewCaptionCues(hook: HookSuggestion): List<ExportCaptionCue> {
     val cues = hook.captions.filterNot { it.text.isBlank() }
-    return captionsInRange(cues, hook.startMs, hook.endMs).map { cue ->
-        ExportCaptionCue(cue.startMs - hook.startMs, cue.endMs - hook.startMs, cue.text)
-    }
+    return captionsInRange(cues, hook.startMs, hook.endMs).map { it.toExportCue(hook.startMs) }
 }
 
 private data class PreviewEffects(

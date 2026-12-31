@@ -464,6 +464,8 @@ internal fun exportRequest(projectId: String, jobId: String, spec: MediaExportSp
                 put("startMs", cue.startMs)
                 put("endMs", cue.endMs)
                 put("text", cue.text)
+                put("words", cue.words.toWordsJson())
+                if (cue.wordIndices.isNotEmpty()) put("word_indices", JSONArray(cue.wordIndices))
             })
         }
     })
@@ -477,6 +479,8 @@ internal fun parseExportSpec(request: JSONObject): MediaExportSpec {
             startMs = cue.getLong("startMs"),
             endMs = cue.getLong("endMs"),
             text = cue.getString("text"),
+            words = cue.readCaptionWords(),
+            wordIndices = cue.readCaptionWordIndices(),
         )
     }
     return MediaExportSpec(

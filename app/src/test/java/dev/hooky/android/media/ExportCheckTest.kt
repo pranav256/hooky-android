@@ -44,4 +44,10 @@ class ExportCheckTest {
         assertFalse(matchesExport(null, video, audio.copy(mime = "audio/opus"), false))
         assertFalse(matchesExport(null, video, audio.copy(durationUs = 2_000_000L), false))
     }
+
+    @Test fun sequenceUsesCombinedOutputDurationForEveryStream() {
+        val sequence = spec.copy(effects = ClipEffects(segments = listOf(EditSegment(0f, 1f), EditSegment(10f, 12f))))
+        assertTrue(matchesExport(sequence, video.copy(durationUs = 3_000_000L), audio.copy(durationUs = 3_000_000L), true))
+        assertFalse(matchesExport(sequence, video, audio, true))
+    }
 }

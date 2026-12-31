@@ -16,6 +16,8 @@ import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Effects
 import dev.hooky.android.source.ImportedSource
 import dev.hooky.android.ui.CaptionCueUi
+import dev.hooky.android.media.readCaptionWords
+import dev.hooky.android.media.validCaptionWords
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
@@ -58,7 +60,11 @@ internal suspend fun captionSegments(
                 if (start < 0 || stop <= start || stop > end - offset || text.isBlank() || text.length > 1000 || '\u0000' in text) {
                     throw IOException("Automatic captions returned invalid timing or text. Retry to reuse completed segments.")
                 }
-                CaptionCueUi(start + offset, stop + offset, text)
+                val words = value.readCaptionWords()
+                if (!validCaptionWords(words, text, start, stop)) throw IOException("Automatic captions returned invalid word timing.")
+                CaptionCueUi(start + offset, stop + offset, text, words.map {
+                    it.copy(startMs = it.startMs + offset, endMs = it.endMs + offset)
+                })
             }.sortedBy { it.startMs }
             if (chunk.zipWithNext().any { (a, b) -> a.endMs > b.startMs }) throw IOException("Automatic captions overlap. Retry this segment.")
             chunk

@@ -112,6 +112,41 @@ class MediaExporterDeviceTest {
     }
 
     @Test
+    fun zoomAcrossCutsMovesTheBackgroundAndKeepsTheVideoInsetFixed() = withFiles { source, output ->
+        // The fixture is blue on the left. The right half switches from red to green at two seconds.
+        val effects = ClipEffects(
+            segments = listOf(EditSegment(0f, 1f), EditSegment(0f, 1f)),
+            tracks = listOf(MediaTrack(sourceStart = 2f, end = 2f, x = .25f, y = .25f, width = .3f)),
+            keyframes = listOf(MotionKeyframe(.5f, 1f, 1f), MotionKeyframe(1.5f, 2f, 1f)),
+        )
+        val spec = MediaExportSpec(Uri.fromFile(source).toString(), 0, 2000, framing = "center", effects = effects)
+        val requiresAudio = MediaExporter(app).export(spec, output)
+        val published = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", output)
+        assertTrue(requiresAudio)
+        assertEquals(ExportCheck.VALID, verifyExport(app, published, spec, requiresAudio, output.length()))
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(app, published)
+            for (timeUs in listOf(250_000L, 1_750_000L)) {
+                val frame = checkNotNull(retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST))
+                try {
+                    assertTrue("Inset left at $timeUs", Color.blue(frame.getPixel(185, 480)) > 180)
+                    assertTrue("Inset right at $timeUs", Color.green(frame.getPixel(355, 480)) > 90)
+                    for ((x, y) in listOf(270 to 960, 470 to 480)) {
+                        val pixel = frame.getPixel(x, y)
+                        val value = if (timeUs < 1_000_000L) Color.blue(pixel) else Color.red(pixel)
+                        assertTrue("Background at ($x, $y), $timeUs", value > 180)
+                    }
+                } finally {
+                    frame.recycle()
+                }
+            }
+        } finally {
+            retriever.release()
+        }
+    }
+
+    @Test
     fun completesOnePendingVideoAndAdoptsTheSameUriAfterAPublicationCrash() = withFiles { source, output ->
         if (Build.VERSION.SDK_INT < 29) return@withFiles
         val spec = MediaExportSpec(Uri.fromFile(source).toString(), 0L, 1_500L)

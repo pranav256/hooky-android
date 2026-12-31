@@ -25,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -192,7 +193,7 @@ internal fun ClipEditor(
     fun updateCaption(index: Int, updated: CaptionDraft, coalesceKey: String? = null) {
         commitEdit(coalesceKey = coalesceKey) { current ->
             if (index !in current.captions.indices) current
-            else current.copy(captions = current.captions.toMutableList().also { it[index] = updated })
+            else current.copy(captions = current.captions.toMutableList().also { it[index] = updatedCaptionDraft(it[index], updated) })
         }
     }
 
@@ -265,6 +266,10 @@ internal fun ClipEditor(
                 editError = "Caption ${index + 1} needs 1 to 1,000 characters and cannot contain null characters."
                 return null
             }
+            if (cue.cue?.hasValidWords() != true) {
+                editError = "Caption ${index + 1} has word timestamps that no longer match its text or timing."
+                return null
+            }
         }
         val settingsError = validateEditorSettings(current)
         if (settingsError != null) {
@@ -290,10 +295,9 @@ internal fun ClipEditor(
             endMs = currentEnd!!,
             cropX = current.cropX,
             cropY = current.cropY,
-            captions = captionsInRange(validCues, currentStart, currentEnd),
             subtitleLayout = validatedLayout,
             effects = validatedEffects,
-        )
+        ).withSourceCaptions(validCues, project.sourceUri)
         val updatedProject = project.copy(
             framing = current.framing,
             cropX = current.cropX,
@@ -565,6 +569,9 @@ internal fun ClipEditor(
                         )
                     }
                     item {
+                        CaptionMotionSection(activeLayout) { updated -> updateLayoutField { updated } }
+                    }
+                    item {
                         SavedStylesSection(
                             styleNameInput = styleNameInput,
                             savedStyles = savedStyles,
@@ -610,8 +617,8 @@ internal fun ClipEditor(
                         )
                         OutlinedButton(
                             onClick = {
-                                commitFields()?.second?.let { clip ->
-                                    try { onExportCaptions(captionSrt(clip.captions, clip.startMs, clip.endMs)) }
+                                commitFields()?.let { (updatedProject, clip) ->
+                                    try { onExportCaptions(captionSrt(updatedProject, clip)) }
                                     catch (error: IllegalArgumentException) { editError = error.message }
                                 }
                             },
@@ -627,7 +634,7 @@ internal fun ClipEditor(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            "Place the cursor inside a caption to split it. Split timing is estimated. Adjust the timestamps if needed.",
+                            "Split at a word boundary to keep word timing. Without a measured boundary, check the estimated split time.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
@@ -702,10 +709,11 @@ internal fun ClipEditor(
                                         onClick = {
                                             split?.let { (first, second) ->
                                                 val addedId = nextCaptionId++
-                                                commitEdit(message = "Caption split. Check the estimated timing.") { current ->
+                                                val message = if (second.words.isEmpty()) "Caption split. Check the estimated timing." else "Caption split at the next word."
+                                                commitEdit(message = message) { current ->
                                                     val updated = current.captions.toMutableList().apply {
                                                         this[index] = cue.withCue(first)
-                                                        add(index + 1, CaptionDraft(addedId, formatClipTime(second.startMs), formatClipTime(second.endMs), second.text))
+                                                        add(index + 1, cue.withCue(second).copy(id = addedId))
                                                     }
                                                     current.copy(captions = updated)
                                                 }
@@ -756,6 +764,7 @@ internal fun ClipEditor(
                                     maximumMs = sourceEnd,
                                     fineOnly = true,
                                 )
+                                CaptionWordTimingSection(cue) { updateCaption(index, it) }
                                 if (cueError != null) Text(cueError, color = MaterialTheme.colorScheme.error)
                                 TextButton(
                                     onClick = {
@@ -837,6 +846,21 @@ internal fun ClipEditor(
                                 }
                             },
                         )
+                    }
+                    item {
+                        key(project.id, hook.id) {
+                            CreativeEffectsSection(
+                                effects = draft.effects,
+                                layout = activeLayout,
+                                clipStartMs = effectiveStartMs,
+                                clipEndMs = effectiveEndMs,
+                                sourceDuration = project.durationMs / 1000f,
+                                playhead = clampedPlayheadMs / 1000f,
+                                currentSnapshot = { history.current },
+                                onChange = { updated -> commitEdit { it.copy(effects = updated) } },
+                                onPreview = { commitFields()?.let { (updatedProject, updatedHook) -> onDraftExport(updatedProject, updatedHook) } },
+                            )
+                        }
                     }
                 }
                 item {

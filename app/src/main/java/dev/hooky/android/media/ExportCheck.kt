@@ -47,7 +47,7 @@ internal data class ExportTrack(
 internal fun matchesExport(spec: MediaExportSpec?, video: ExportTrack?, audio: ExportTrack?, requiresAudio: Boolean): Boolean {
     if (video == null || video.mime != MimeTypes.VIDEO_H264 || video.width != OUTPUT_WIDTH ||
         video.height != OUTPUT_HEIGHT || video.rotation != 0) return false
-    val expectedUs = if (spec == null) video.durationUs else (spec.effectiveEndMs - spec.startMs) * 1_000L
+    val expectedUs = if (spec == null) video.durationUs else spec.outputDurationMs * 1_000L
     fun matches(durationUs: Long) = durationUs > 0 && expectedUs > 0 && abs(durationUs - expectedUs) < 500_000L
     if (!matches(video.durationUs)) return false
     return if (audio == null) !requiresAudio else audio.mime == MimeTypes.AUDIO_AAC && matches(audio.durationUs)
@@ -73,6 +73,24 @@ private inline fun <T> FileDescriptor.inspectTracks(block: MediaExtractor.(List<
 }
 
 internal data class SourceVideo(val width: Int, val height: Int, val hasAudio: Boolean)
+internal data class MediaTrackSource(val durationMs: Long, val width: Int, val height: Int, val hasAudio: Boolean)
+
+internal fun inspectMediaTrackSource(context: Context, uri: String, kind: String): MediaTrackSource {
+    require(kind == "video" || kind == "audio")
+    require(uri.startsWith("content://") || uri.startsWith("file://") || !uri.contains("://"))
+    return requireNotNull(context.contentResolver.openFileDescriptor(uri.asMediaUri(), "r")) { "The selected source is unavailable." }.use { descriptor ->
+        descriptor.fileDescriptor.inspectTracks { tracks ->
+            val video = tracks.firstOrNull { it.mime.startsWith("video/") && it.width > 0 && it.height > 0 }
+            val audio = tracks.firstOrNull { it.mime.startsWith("audio/") }
+            val required = if (kind == "video") video else audio
+            require(required != null && required.durationUs > 0) { "The selected source has no readable $kind stream." }
+            val rotate = video?.rotation == 90 || video?.rotation == 270
+            MediaTrackSource(required.durationUs / 1000L,
+                if (rotate) video?.height ?: 0 else video?.width ?: 0,
+                if (rotate) video?.width ?: 0 else video?.height ?: 0, audio != null)
+        }
+    }
+}
 
 internal fun readSourceVideo(context: Context, spec: MediaExportSpec): SourceVideo {
     try {
@@ -96,7 +114,12 @@ internal fun readSourceVideo(context: Context, spec: MediaExportSpec): SourceVid
 
 internal suspend fun sourceHasAudio(context: Context, spec: MediaExportSpec): Boolean? = withContext(Dispatchers.IO) {
     try {
-        readSourceVideo(context, spec).hasAudio
+        if (spec.effects.segments.isEmpty() && spec.effects.tracks.isEmpty()) readSourceVideo(context, spec).hasAudio
+        else {
+            val segments = spec.effects.segments.ifEmpty { listOf(EditSegment(spec.startMs / 1000f, spec.endMs / 1000f)) }
+            segments.any { inspectMediaTrackSource(context, it.source.ifBlank { spec.sourceUri }, "video").hasAudio } ||
+                spec.effects.tracks.any { inspectMediaTrackSource(context, it.source.ifBlank { spec.sourceUri }, it.kind).hasAudio }
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

@@ -58,6 +58,10 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import dev.hooky.android.media.SubtitleLayout
+import dev.hooky.android.media.CaptionWord
+import dev.hooky.android.media.readCaptionWordIndices
+import dev.hooky.android.media.readCaptionWords
+import dev.hooky.android.media.toWordsJson
 import dev.hooky.android.media.ClipEffects
 import dev.hooky.android.media.putEditorSettings
 import dev.hooky.android.media.readSubtitleLayout
@@ -77,7 +81,10 @@ data class HookSuggestion(
     val effects: ClipEffects = ClipEffects(),
 )
 
-data class CaptionCueUi(val startMs: Long, val endMs: Long, val text: String)
+data class CaptionCueUi(
+    val startMs: Long, val endMs: Long, val text: String,
+    val words: List<CaptionWord> = emptyList(), val wordIndices: List<Int> = emptyList(),
+)
 
 private enum class Destination(val title: String) { WORK("Studio"), PROJECTS("Projects"), EXPORTS("Exports"), SETTINGS("Settings") }
 private enum class WorkStage { ANALYZE, REVIEW, EDIT }
@@ -322,8 +329,8 @@ fun HookyApp(repository: HookyRepository) {
                     }
                     val latest = selectedProject?.takeIf { it.id == projectId } ?: return@launch
                     val updated = hooks.map { hook ->
-                        hook.copy(captions = captionsInRange(cues, hook.startMs, hook.endMs)).also { clip ->
-                            HookyDomain.validateClip(clip, latest.durationMs)?.let { throw IllegalArgumentException(it) }
+                        hook.withSourceCaptions(cues, latest.sourceUri).also { clip ->
+                            HookyDomain.validateClip(clip, latest.durationMs, latest.sourceUri)?.let { throw IllegalArgumentException(it) }
                         }
                     }
                     hooks = updated
@@ -1066,7 +1073,9 @@ internal fun decodeSuggestions(json: String): List<HookSuggestion> = runCatching
             id = value.optString("id").takeIf(String::isNotBlank) ?: "hook-${index + 1}",
             title = value.optString("title"), reason = value.optString("reason"),
             startMs = value.optLong("startMs"), endMs = value.optLong("endMs"),
-            captions = (0 until captions.length()).map { i -> captions.getJSONObject(i).let { CaptionCueUi(it.optLong("startMs"), it.optLong("endMs"), it.optString("text")) } },
+            captions = (0 until captions.length()).map { i -> captions.getJSONObject(i).let {
+                CaptionCueUi(it.optLong("startMs"), it.optLong("endMs"), it.optString("text"), it.readCaptionWords(), it.readCaptionWordIndices())
+            } },
             cropX = value.optDouble("cropX", 0.5).toFloat(), cropY = value.optDouble("cropY", 0.5).toFloat(),
             subtitleLayout = runCatching { value.readSubtitleLayout() }.getOrNull(),
             effects = runCatching { value.readClipEffects() }.getOrDefault(ClipEffects()),
@@ -1084,12 +1093,14 @@ internal fun encodeCues(cues: List<CaptionCueUi>): String = cueArray(cues).toStr
 private fun cueArray(cues: List<CaptionCueUi>) = JSONArray().apply {
     cues.forEach { cue -> put(JSONObject().apply {
         put("startMs", cue.startMs); put("endMs", cue.endMs); put("text", cue.text)
+        if (cue.words.isNotEmpty()) put("words", cue.words.toWordsJson())
+        if (cue.wordIndices.isNotEmpty()) put("word_indices", JSONArray(cue.wordIndices))
     }) }
 }
 
 internal fun decodeCues(json: String): List<CaptionCueUi> = runCatching {
     val values = JSONArray(json)
     (0 until values.length()).map { index -> values.getJSONObject(index).let {
-        CaptionCueUi(it.getLong("startMs"), it.getLong("endMs"), it.getString("text"))
+        CaptionCueUi(it.getLong("startMs"), it.getLong("endMs"), it.getString("text"), it.readCaptionWords(), it.readCaptionWordIndices())
     } }
 }.getOrDefault(emptyList())

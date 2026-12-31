@@ -1,5 +1,15 @@
 package dev.hooky.android.ui
 
+import dev.hooky.android.media.compositionCaptions
+import dev.hooky.android.storage.ProjectRecord
+
+internal fun captionSrt(project: ProjectRecord, clip: HookSuggestion): String {
+    if (clip.effects.segments.isEmpty()) return captionSrt(clip.captions, clip.startMs, clip.endMs)
+    val spec = HookyDomain.exportSpec(project, clip)
+    val cues = compositionCaptions(spec).map { CaptionCueUi(it.startMs, it.endMs, it.text) }
+    return formatCaptionSrt(cues, 0L, spec.outputDurationMs)
+}
+
 internal fun captionSrt(captions: List<CaptionCueUi>, startMs: Long, endMs: Long): String {
     require(startMs >= 0 && endMs > startMs) { "Choose a valid clip start and end before saving captions." }
     require(captions.size <= HookyDomain.MAX_CAPTIONS && captions.all {
@@ -7,6 +17,10 @@ internal fun captionSrt(captions: List<CaptionCueUi>, startMs: Long, endMs: Long
     } && captions.map { it.startMs to it.endMs }.toSet().size == captions.size) {
         "Correct caption text and timing before saving captions."
     }
+    return formatCaptionSrt(captions, startMs, endMs)
+}
+
+private fun formatCaptionSrt(captions: List<CaptionCueUi>, startMs: Long, endMs: Long): String {
     fun timestamp(ms: Long): String =
         "${(ms / 3_600_000).toString().padStart(2, '0')}:" +
             "${(ms / 60_000 % 60).toString().padStart(2, '0')}:" +

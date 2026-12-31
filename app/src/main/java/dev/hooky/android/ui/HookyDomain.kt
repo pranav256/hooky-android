@@ -1,7 +1,8 @@
 package dev.hooky.android.ui
 
-import dev.hooky.android.media.ExportCaptionCue
 import dev.hooky.android.media.MediaExportSpec
+import dev.hooky.android.media.captionRanges
+import dev.hooky.android.media.timelineError
 import dev.hooky.android.storage.ProjectRecord
 
 internal object HookyDomain {
@@ -13,8 +14,8 @@ internal object HookyDomain {
     fun isValidCaptionText(text: String): Boolean =
         text.isNotBlank() && text.codePointCount(0, text.length) <= MAX_CAPTION_LENGTH && '\u0000' !in text
 
-    fun validateClip(clip: HookSuggestion, sourceDurationMs: Long): String? =
-        clip.validationError(sourceDurationMs)
+    fun validateClip(clip: HookSuggestion, sourceDurationMs: Long, sourceUri: String? = null): String? =
+        clip.validationError(sourceDurationMs, sourceUri)
 
     fun exportSpec(project: ProjectRecord, clip: HookSuggestion) = MediaExportSpec(
         sourceUri = requireNotNull(project.sourceUri) { "This project no longer has its local source video." },
@@ -24,8 +25,8 @@ internal object HookyDomain {
         cropX = clip.cropX,
         cropY = clip.cropY,
         captionStyle = project.captionStyle,
-        captions = clip.captions.map { cue ->
-            ExportCaptionCue(cue.startMs - clip.startMs, cue.endMs - clip.startMs, cue.text)
+        captions = clip.effects.captionRanges(clip.startMs, clip.endMs, project.sourceUri).first().first.let { origin ->
+            clip.captions.map { it.toExportCue(origin) }
         },
         subtitleLayout = clip.subtitleLayout,
         effects = clip.effects,
@@ -49,13 +50,13 @@ internal object HookyDomain {
         }
         val ids = HashSet<String>(clips.size)
         for (clip in clips) {
-            clip.validationError(project.durationMs)?.let { return it }
+            clip.validationError(project.durationMs, project.sourceUri)?.let { return it }
             if (!ids.add(clip.id)) return "clip ids must be unique within a project"
         }
         return null
     }
 
-    private fun HookSuggestion.validationError(sourceDurationMs: Long): String? {
+    private fun HookSuggestion.validationError(sourceDurationMs: Long, sourceUri: String?): String? {
         if (sourceDurationMs < MIN_SOURCE_DURATION_MS) return "source video must be at least 3 seconds"
         if (!id.isValidDomainText()) return "id must be non-empty and at most 100 characters"
         if (startMs < 0L || endMs <= startMs || endMs > sourceDurationMs) {
@@ -69,15 +70,19 @@ internal object HookyDomain {
         }
         if (captions.size > MAX_CAPTIONS) return "a clip can contain at most 200 captions"
         subtitleLayout?.validationError()?.let { return it }
-        effects.validationError()?.let { return it }
+        effects.timelineError(endMs - startMs)?.let { return it }
+        val ranges = effects.captionRanges(startMs, endMs, sourceUri)
         val timings = HashSet<Pair<Long, Long>>(captions.size)
         for (cue in captions) {
             if (cue.startMs < 0L || cue.endMs <= cue.startMs || cue.endMs > sourceDurationMs) {
                 return "caption timing is invalid"
             }
-            if (cue.startMs < startMs || cue.endMs > endMs) return "caption timing must stay within the clip"
+            if (ranges.none { cue.startMs >= it.first && cue.endMs <= it.last }) return "caption timing must stay within the clip or its cuts"
             if (!isValidCaptionText(cue.text)) {
                 return "caption text must be non-empty and at most 1000 characters"
+            }
+            if (!cue.hasValidWords()) {
+                return "word timing must match the caption text and phrase boundaries"
             }
             if (!timings.add(cue.startMs to cue.endMs)) return "caption timings must be unique"
         }

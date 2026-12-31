@@ -13,6 +13,11 @@ data class SubtitleLayout(
     val position: String = "bottom",
     val marginX: Float = 0.08f,
     val marginY: Float = 0.12f,
+    val animation: String = "none",
+    val highlightWords: Boolean = false,
+    val highlightColor: String = "#FFD93D",
+    val emphasisWords: String = "",
+    val emphasisColor: String = "#FFD93D",
 ) {
     internal fun validationError(): String? = when {
         !fontSize.within(24f, 100f) -> "Subtitle size must be between 24 and 100."
@@ -22,6 +27,9 @@ data class SubtitleLayout(
         !marginY.within(0.04f, 0.35f) -> "Vertical subtitle margin must be between 4% and 35%."
         !textColor.isEditorColor() || !outlineColor.isEditorColor() || !backgroundColor.isEditorColor() -> "Subtitle colors must use #RRGGBB."
         position !in textPositions -> "Subtitle position must be top, middle, or bottom."
+        animation !in captionAnimations -> "Choose a supported caption animation."
+        !highlightColor.creativeColor() || !emphasisColor.creativeColor() -> "Caption highlight colors must use #RRGGBB."
+        !emphasisWords.creativeText(300) -> "Emphasis words must be at most 300 characters without control characters."
         else -> null
     }
 
@@ -31,6 +39,8 @@ data class SubtitleLayout(
         put("outline_color", outlineColor); put("outline_width", outlineWidth)
         put("background_color", backgroundColor); put("background_opacity", backgroundOpacity)
         put("position", position); put("margin_x", marginX); put("margin_y", marginY)
+        put("animation", animation); put("highlight_words", highlightWords); put("highlight_color", highlightColor)
+        put("emphasis_words", emphasisWords); put("emphasis_color", emphasisColor)
     }
 
     companion object {
@@ -46,6 +56,11 @@ data class SubtitleLayout(
             position = value.text("position", "bottom"),
             marginX = value.number("margin_x", 0.08f),
             marginY = value.number("margin_y", 0.12f),
+            animation = value.creativeString("animation", "none"),
+            highlightWords = value.creativeBoolean("highlight_words", false),
+            highlightColor = value.creativeString("highlight_color", "#FFD93D"),
+            emphasisWords = value.creativeString("emphasis_words", ""),
+            emphasisColor = value.creativeString("emphasis_color", "#FFD93D"),
         ).also { require(it.validationError() == null) { it.validationError().orEmpty() } }
     }
 }
@@ -75,6 +90,13 @@ data class ClipEffects(
     val audioVolume: Float = 1f,
     val textOverlay: String = "",
     val textPosition: String = "top",
+    val overlays: List<TimedOverlay> = emptyList(),
+    val keyframes: List<MotionKeyframe> = emptyList(),
+    val autoZoom: Boolean = false,
+    val segments: List<EditSegment> = emptyList(),
+    val transition: String = "cut",
+    val transitionDuration: Float = .3f,
+    val tracks: List<MediaTrack> = emptyList(),
 ) {
     internal fun validationError(): String? = when {
         !zoom.within(1f, 3f) -> "Zoom must be between 1 and 3."
@@ -85,14 +107,21 @@ data class ClipEffects(
         textOverlay.codePointCount(0, textOverlay.length) > 120 ||
             textOverlay.any { it.isISOControl() && it != '\n' && it != '\t' && it != '\r' } -> "Overlay text must be at most 120 characters without control characters."
         textPosition !in textPositions -> "Text position must be top, middle, or bottom."
-        else -> null
+        else -> creativeValidation(this)
     }
 
     internal fun forDuration(durationMs: Long): ClipEffects {
         require(durationMs > 0L)
         val seconds = durationMs / 1_000f
+        val boundedKeys = if (keyframes.lastOrNull()?.time?.let { it > seconds } == true) {
+            val boundary = motionAt(seconds)
+            keyframes.filter { it.time < seconds } + MotionKeyframe(seconds, boundary.zoom, boundary.x, boundary.y)
+        } else keyframes
         return copy(videoFadeIn = minOf(videoFadeIn, seconds), videoFadeOut = minOf(videoFadeOut, seconds),
-            audioFadeIn = minOf(audioFadeIn, seconds), audioFadeOut = minOf(audioFadeOut, seconds))
+            audioFadeIn = minOf(audioFadeIn, seconds), audioFadeOut = minOf(audioFadeOut, seconds),
+            keyframes = boundedKeys,
+            overlays = overlays.filter { it.start.mediaTimeMs() < durationMs }.map { it.copy(end = minOf(it.end, seconds)) },
+            tracks = tracks.filter { it.start.mediaTimeMs() < durationMs }.map { it.copy(end = minOf(it.end, seconds)) })
     }
 
     internal fun toJson() = JSONObject().apply {
@@ -101,6 +130,7 @@ data class ClipEffects(
         put("video_fade_in", videoFadeIn); put("video_fade_out", videoFadeOut)
         put("audio_fade_in", audioFadeIn); put("audio_fade_out", audioFadeOut); put("audio_volume", audioVolume)
         put("text_overlay", textOverlay); put("text_position", textPosition)
+        putCreativeEffects(this@ClipEffects)
     }
 
     companion object {
@@ -111,6 +141,10 @@ data class ClipEffects(
             audioFadeIn = value.number("audio_fade_in", 0f), audioFadeOut = value.number("audio_fade_out", 0f),
             audioVolume = value.number("audio_volume", 1f), textOverlay = value.text("text_overlay", ""),
             textPosition = value.text("text_position", "top"),
+            overlays = value.readOverlays(), keyframes = value.readKeyframes(),
+            autoZoom = value.creativeBoolean("auto_zoom", false), segments = value.readSegments(),
+            transition = value.creativeString("transition", "cut"),
+            transitionDuration = value.creativeNumber("transition_duration", .3f), tracks = value.readTracks(),
         ).also { require(it.validationError() == null) { it.validationError().orEmpty() } }
     }
 }

@@ -126,6 +126,8 @@ class EditorRenderingTest {
         assertArrayEquals(floatArrayOf(0f, 0f, 0f), rgb(fade.getMatrix(0, false), .8f, .6f, .4f), 0f)
         assertArrayEquals(floatArrayOf(.4f, .3f, .2f), rgb(fade.getMatrix(500_000, false), .8f, .6f, .4f), .0001f)
         assertArrayEquals(floatArrayOf(0f, 0f, 0f), rgb(fade.getMatrix(4_000_000, false), .8f, .6f, .4f), 0f)
+        val nextCut = ClipFadeMatrix(ClipEffects(videoFadeIn = .2f), 1000, offsetUs = 4_000_000L)
+        assertArrayEquals(floatArrayOf(.4f, .3f, .2f), rgb(nextCut.getMatrix(4_100_000, false), .8f, .6f, .4f), .0001f)
     }
 
     @Test fun subtitleBitmapRespectsTimingExplicitLinesColorAndPosition() {

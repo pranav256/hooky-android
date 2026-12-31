@@ -29,10 +29,11 @@ import kotlinx.coroutines.withContext
 
 private const val PROGRESS_INTERVAL_MS = 250L
 
-/** Clip-relative captions passed to the media renderer. */
-data class ExportCaptionCue(val startMs: Long, val endMs: Long, val text: String)
+/** Caption times are relative to the selected source window. */
+data class ExportCaptionCue(val startMs: Long, val endMs: Long, val text: String, val words: List<CaptionWord> = emptyList(),
+    val wordIndices: List<Int> = emptyList())
 
-/** Export settings for one selected clip. Caption times are relative to the clip. */
+/** The caption origin includes any original-source cuts that precede the clip trim. */
 data class MediaExportSpec(
     val sourceUri: String,
     val startMs: Long,
@@ -46,30 +47,52 @@ data class MediaExportSpec(
     val subtitleLayout: SubtitleLayout? = null,
     val effects: ClipEffects = ClipEffects(),
 ) {
+    internal val captionOriginMs: Long
+
     init {
         require(startMs >= 0L) { "Clip start must be non-negative." }
         require(endMs > startMs) { "Clip end must be after the start." }
         require(cropX in 0f..1f && cropY in 0f..1f) { "Crop positions must be between 0 and 1." }
         require(captions.size <= 200) { "A clip can contain at most 200 captions." }
         val clipDurationMs = endMs - startMs
+        effects.timelineError(clipDurationMs)?.let { throw IllegalArgumentException(it) }
+        val ranges = effects.captionRanges(startMs, endMs, sourceUri)
+        captionOriginMs = ranges.first().first
         captions.forEach { cue ->
-            require(cue.startMs >= 0L && cue.endMs > cue.startMs && cue.endMs <= clipDurationMs && cue.text.isNotBlank()) {
+            require(cue.endMs > cue.startMs && cue.text.isNotBlank() &&
+                ranges.any { cue.startMs >= it.first - captionOriginMs && cue.endMs <= it.last - captionOriginMs } &&
+                validExportCaptionWords(cue)) {
                 "Caption timing is invalid."
             }
         }
         require(framing in setOf("auto", "center", "fit")) { "Framing must be auto, center, or fit." }
         require(captionStyle.length <= 40 && '\u0000' !in captionStyle) { "Caption style is invalid." }
         require(subtitleLayout?.validationError() == null) { subtitleLayout?.validationError().orEmpty() }
-        require(effects.validationError() == null) { effects.validationError().orEmpty() }
     }
 
     fun withDraftDuration(): MediaExportSpec {
+        if (effects.segments.isNotEmpty()) {
+            var remaining = outputDurationMs
+            val segments = effects.segments.mapNotNull { segment ->
+                if (remaining == 0L) return@mapNotNull null
+                val start = segment.start.mediaTimeMs()
+                val length = segment.end.mediaTimeMs() - start
+                val keep = minOf(remaining, length)
+                remaining -= keep
+                if (keep == length) segment else segment.copy(end = (start + keep) / 1000f)
+            }
+            val bounded = effects.copy(segments = segments).forDuration(outputDurationMs)
+            if (segments == effects.segments) return if (bounded == effects) this else copy(effects = bounded)
+            val ranges = bounded.captionRanges(startMs, endMs, sourceUri)
+            val shift = captionOriginMs - ranges.first().first
+            val draftCaptions = ranges.flatMap { range -> captions.mapNotNull {
+                clipExportCaption(it, range.first - captionOriginMs, range.last - captionOriginMs, shift)
+            } }
+            return copy(effects = bounded, captions = draftCaptions)
+        }
         val boundedEffects = effects.forDuration(effectiveEndMs - startMs)
         if (effectiveEndMs == endMs && effects == boundedEffects) return this
-        val draftCaptions = captions.mapNotNull { cue ->
-            val clippedEnd = minOf(cue.endMs, effectiveEndMs - startMs)
-            if (cue.startMs >= clippedEnd) null else cue.copy(endMs = clippedEnd)
-        }
+        val draftCaptions = captions.mapNotNull { clipExportCaption(it, 0L, effectiveEndMs - startMs) }
         return copy(endMs = effectiveEndMs, captions = draftCaptions, effects = boundedEffects)
     }
 
@@ -78,7 +101,9 @@ data class MediaExportSpec(
     }
 
     val effectiveEndMs: Long
-        get() = if (draft && endMs - startMs > DRAFT_DURATION_MS) startMs + DRAFT_DURATION_MS else endMs
+        get() = if (draft && effects.segments.isEmpty() && endMs - startMs > DRAFT_DURATION_MS) startMs + DRAFT_DURATION_MS else endMs
+    val outputDurationMs: Long
+        get() = effects.outputDurationMs(endMs - startMs).let { if (draft) minOf(it, DRAFT_DURATION_MS) else it }
 }
 
 data class MediaExportProgress(val percent: Int, val state: State) {
@@ -117,7 +142,11 @@ internal class MediaExporter(context: Context) {
             check(!output.exists()) { "The export staging file already exists." }
             readSourceVideo(appContext, clip).also { checkEncoderSupport(it.hasAudio) }
         }
-        val item = MediaItem.Builder()
+        val prepared = if (clip.effects.segments.isNotEmpty() || clip.effects.tracks.isNotEmpty())
+            withContext(Dispatchers.IO) { buildEditComposition(appContext, clip) } else null
+        val requiresAudio = prepared?.requiresAudio ?: source.hasAudio
+        val edited = if (prepared == null) {
+            val item = MediaItem.Builder()
             .setUri(clip.sourceUri.asMediaUri())
             .setClippingConfiguration(
                 MediaItem.ClippingConfiguration.Builder()
@@ -127,14 +156,17 @@ internal class MediaExporter(context: Context) {
                     .build(),
             )
             .build()
-        val effects = clipVideoEffects(
+            val effects = clipVideoEffects(
             source.width, source.height, clip.framing, clip.cropX, clip.cropY, clip.captionStyle, clip.captions,
             clip.subtitleLayout, clip.effects, clip.endMs - clip.startMs,
         )
-        val audioEffects = if (clip.effects.audioVolume != 1f || clip.effects.audioFadeIn > 0f || clip.effects.audioFadeOut > 0f) {
+            val audioEffects = if (clip.effects.audioVolume != 1f || clip.effects.audioFadeIn > 0f || clip.effects.audioFadeOut > 0f) {
             listOf(ClipAudioProcessor(clip.effects, clip.endMs - clip.startMs))
         } else emptyList()
-        val edited = EditedMediaItem.Builder(item).setEffects(Effects(audioEffects, effects)).build()
+            EditedMediaItem.Builder(item).setEffects(Effects(audioEffects, effects)).build()
+        } else null
+        try {
+        checkEncoderSupport(requiresAudio)
         withContext(Dispatchers.Main.immediate) {
             val transformer = createTransformer()
             val encoded = CompletableDeferred<ExportResult>()
@@ -149,7 +181,8 @@ internal class MediaExporter(context: Context) {
             })
             try {
                 ensureActive()
-                transformer.start(edited, output.absolutePath)
+                if (prepared == null) transformer.start(requireNotNull(edited), output.absolutePath)
+                else transformer.start(prepared.composition, output.absolutePath)
                 onProgress(MediaExportProgress(0, MediaExportProgress.State.STARTING))
                 val reporter = launch {
                     val holder = ProgressHolder()
@@ -172,7 +205,7 @@ internal class MediaExporter(context: Context) {
                 }
                 if (result.width != OUTPUT_WIDTH || result.height != OUTPUT_HEIGHT ||
                     result.videoMimeType != MimeTypes.VIDEO_H264 ||
-                    (source.hasAudio || result.audioMimeType != null) && result.audioMimeType != MimeTypes.AUDIO_AAC) {
+                    (requiresAudio || result.audioMimeType != null) && result.audioMimeType != MimeTypes.AUDIO_AAC) {
                     error("The device could not produce the requested 1080×1920 H.264/AAC MP4.")
                 }
                 onProgress(MediaExportProgress(99, MediaExportProgress.State.COMPLETE))
@@ -182,7 +215,10 @@ internal class MediaExporter(context: Context) {
                 if (!encoded.isCompleted) transformer.cancel()
             }
         }
-        return source.hasAudio
+        } finally {
+            prepared?.temporaryFiles?.forEach { it.delete() }
+        }
+        return requiresAudio
     }
 
     private fun createTransformer(): Transformer {

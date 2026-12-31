@@ -1,5 +1,7 @@
 package dev.hooky.android.integration
 
+import dev.hooky.android.media.toWordsJson
+
 import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -112,16 +114,21 @@ internal suspend fun offlineTranscript(context: Context, pcm: File, durationMs: 
             val start = maxOf(previous, (words.getJSONObject(index).getDouble("start") * 1000).toLong())
             var end = start
             val phrase = mutableListOf<String>()
+            val timing = mutableListOf<dev.hooky.android.media.CaptionWord>()
             while (index < words.length() && phrase.size < 10) {
                 val word = words.getJSONObject(index)
                 val next = (word.getDouble("start") * 1000).toLong()
                 if (phrase.isNotEmpty() && (next - end >= 500 || next - start >= 3500)) break
                 end = minOf(durationMs, (word.getDouble("end") * 1000).toLong())
                 phrase += word.getString("word")
+                timing += dev.hooky.android.media.CaptionWord(maxOf(start, next), end, word.getString("word"))
                 index++
             }
             if (end > start) {
-                cues.put(JSONObject().put("startMs", start).put("endMs", end).put("text", phrase.joinToString(" ")))
+                val text = phrase.joinToString(" ")
+                val cue = JSONObject().put("startMs", start).put("endMs", end).put("text", text)
+                if (dev.hooky.android.media.validCaptionWords(timing, text, start, end)) cue.put("words", timing.toWordsJson())
+                cues.put(cue)
                 previous = end
             }
         }
