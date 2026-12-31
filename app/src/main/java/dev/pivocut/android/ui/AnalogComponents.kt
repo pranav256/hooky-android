@@ -31,7 +31,7 @@ internal fun Modifier.analogPaper(): Modifier {
 @Composable
 internal fun AnalogWordmark() {
     Image(
-        painterResource(R.drawable.ic_pivocut_wordmark), contentDescription = "Pivocut",
+        painterResource(if (AnalogColors == DarkAnalogPalette) R.drawable.ic_pivocut_wordmark else R.drawable.ic_pivocut_wordmark_light), contentDescription = "Pivocut",
         modifier = Modifier.size(118.dp, 40.dp),
     )
 }
