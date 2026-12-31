@@ -1,14 +1,15 @@
-# Hooky Android
+# Pivocut Android
 
-In the full Hooky workspace, read [the shared guide](../AGENTS.md) once and use [the current handoff](../TODO.md#current-handoff) for planned work. If those files are absent in a standalone clone, follow the current request and the local checks below. Run commands here from this repo root. Protect unrelated edits.
+In the full Pivocut workspace, read [the shared guide](../AGENTS.md) once and use [the current handoff](../TODO.md#current-handoff) for planned work. If those files are absent in a standalone clone, follow the current request and the local checks below. Run commands here from this repo root. Protect unrelated edits.
 
 ## Follow one job
 
-- Start at `app/src/main/java/dev/hooky/android/`. `ui/HookyApp.kt` handles imports, Make clips, project restoration and Exports. `ui/StudioWelcome.kt` handles link retries. Check both local files and links.
-- Follow `integration/MakeClipsWorker.kt` through `source/LinkImporter.kt`, `integration/AutomaticCaptions.kt`, `integration/GeminiHookyAnalyzer.kt` and `media/MediaExportWorker.kt`. `media/MediaExporter.kt` encodes the file. Check publication, reopening and playback as separate steps.
+- Start at `app/src/main/java/dev/pivocut/android/`. `ui/PivocutApp.kt` handles imports, Make clips, project restoration and Exports. `ui/StudioWelcome.kt` handles link retries. Check both local files and links.
+- Follow `integration/MakeClipsWorker.kt` through `source/LinkImporter.kt`, `integration/AutomaticCaptions.kt`, `integration/GeminiPivocutAnalyzer.kt` and `media/MediaExportWorker.kt`. `media/MediaExporter.kt` encodes the file. Check publication, reopening and playback as separate steps.
 - Compare `storage/JobRecord.kt` and `JobDao.kt` with WorkManager by job tag. Check unique studio work and the serial export chain. An export waiting on another clip can be legitimately blocked. The queue can return worker success for an individual failed clip so later clips still run. Inspect the database result and output URI. WorkManager prunes finished nodes. Compare the worker IDs before and after reuse and check the saved URI, bytes and edit settings. A finished job can have no remaining scheduler history.
 - For read-only device checks, take a consistent snapshot of each database with its `-wal` file when present. The WAL has its own header. Filtering it by the main database header can hide recent job updates.
-- Preserve explicit cancellation, partial results and scoped source permissions. Validate a relink with the temporary picker grant before retaining access. Check both the rejected file and the restored original after a restart. Distinguish a missing worker, scheduled retry, interrupted process, expired grant and missing file. Validate any reused transcript or selection against its inputs. Keep Room migrations in `storage/HookyDatabase.kt` and exercise the old database when changing storage.
+- Preserve explicit cancellation, partial results and scoped source permissions. Validate a relink with the temporary picker grant before retaining access. Check both the rejected file and the restored original after a restart. Distinguish a missing worker, scheduled retry, interrupted process, expired grant and missing file. Validate any reused transcript or selection against its inputs. Keep Room migrations in `storage/PivocutDatabase.kt` and exercise the old database when changing storage.
+- Preserve the legacy classes under `dev.hooky.android`: WorkManager stores worker class names, and existing launcher and notification components must still resolve. Keep application IDs, `hooky.db`, preference names, keystore alias, queue/channel IDs and FileProvider authority/root names stable. New exports use Pivocut folders; old Hooky exports and encoded staging files remain readable without moving them.
 
 ## Check the change
 

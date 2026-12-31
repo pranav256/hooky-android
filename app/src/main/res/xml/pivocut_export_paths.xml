@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="pivocut_exports" path="Movies/Pivocut/" />
+    <files-path name="pivocut_exports_fallback" path="exports/Pivocut/" />
+    <!-- Root names and paths are embedded in previously shared URIs. -->
+    <external-files-path name="hooky_exports" path="Movies/Hooky/" />
+    <files-path name="hooky_exports_fallback" path="exports/Hooky/" />
+</paths>

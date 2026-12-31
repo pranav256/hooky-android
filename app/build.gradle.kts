@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.hooky.android"
+    namespace = "dev.pivocut.android"
     compileSdk = 35
 
     defaultConfig {

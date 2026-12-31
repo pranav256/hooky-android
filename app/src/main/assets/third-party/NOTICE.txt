@@ -1,11 +1,11 @@
-Hooky uses NewPipeExtractor v0.27.1, copyright NewPipe contributors.
+Pivocut (formerly Hooky) uses NewPipeExtractor v0.27.1, copyright NewPipe contributors.
 Source: https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1
 License: GNU General Public License version 3 (see NewPipe-LICENSE.txt).
-The extractor is used unmodified. Hooky's integration code is maintained by Hooky contributors.
+The extractor is used unmodified. The integration code is maintained by the project contributors.
 The original Hooky MIT notice does not replace the licenses of linked dependencies.
 The combined app is distributed under GPLv3. For source and build instructions,
 choose the release that matches your installed version:
-https://github.com/pranav256/hooky-android/releases
+https://github.com/pranav256/pivocut-android/releases
 This software is supplied without warranty; see the applicable license text.
 
 Offline English captions: Vosk Android 0.3.75 and optional vosk-model-small-en-us-0.15, Alpha Cephei, Apache License 2.0.

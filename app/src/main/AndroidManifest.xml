@@ -6,14 +6,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
-        android:name=".HookyApplication"
+        android:name="dev.hooky.android.HookyApplication"
         android:allowBackup="false"
-        android:label="Hooky"
-        android:icon="@drawable/ic_hooky_launcher"
+        android:label="Pivocut"
+        android:icon="@drawable/ic_pivocut_launcher"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
-            android:name=".MainActivity"
+            android:name="dev.hooky.android.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -32,10 +32,10 @@
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/hooky_export_paths" />
+                android:resource="@xml/pivocut_export_paths" />
         </provider>
         <receiver
-            android:name=".media.ExportCancellationReceiver"
+            android:name="dev.hooky.android.media.ExportCancellationReceiver"
             android:exported="false" />
     </application>
 </manifest>
