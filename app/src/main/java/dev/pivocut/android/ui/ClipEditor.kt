@@ -909,7 +909,7 @@ internal fun ClipEditor(
             }
         } else {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Box(Modifier.fillMaxWidth().height(phonePreviewHeight)) {
+                Box(Modifier.fillMaxWidth().height(phonePreviewHeight.coerceAtLeast(280.dp))) {
                     preview(Modifier.fillMaxSize().padding(top = 12.dp, end = 12.dp, bottom = 8.dp))
                     if (phonePreviewHeight >= 280.dp) Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp)) {
                         ClipTools(panel, true) { panel = it }

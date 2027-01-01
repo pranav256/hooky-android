@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -66,6 +68,45 @@ class MediaExporterDeviceTest {
         assertFalse(shouldRetryExport(failure(frame), 0))
         assertFalse(shouldRetryExport(failure(ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED), 0))
         assertFalse(shouldRetryExport(java.io.FileNotFoundException(), 0))
+    }
+
+    @Test
+    fun trimKeepsAllReorderedFramesInsideTheRequestedRange() = withFiles { source, output ->
+        val spec = MediaExportSpec(
+            Uri.fromFile(source).toString(), 500L, 3_500L, framing = "center", captionStyle = "clean",
+            captions = listOf(ExportCaptionCue(0L, 2_000L, "CAPTION-CHECK")),
+            effects = ClipEffects(textOverlay = "EDIT-CHECK", textPosition = "top"),
+        )
+        assertTrue(MediaExporter(app).export(spec, output))
+        output.copyTo(File(app.getExternalFilesDir(null), "clipped-reordered-frames.mp4"), overwrite = true)
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(output.absolutePath)
+            val tracks = (0 until extractor.trackCount).map { extractor.getTrackFormat(it) }
+            val video = tracks.indices.single { tracks[it].getString(MediaFormat.KEY_MIME) == "video/avc" }
+            val audio = tracks.indices.single { tracks[it].getString(MediaFormat.KEY_MIME) == "audio/mp4a-latm" }
+            extractor.selectTrack(video)
+            val timestamps = mutableListOf<Long>()
+            while (extractor.sampleTime >= 0L) {
+                timestamps += extractor.sampleTime
+                extractor.advance()
+            }
+            assertEquals("Every in-range source frame must survive the trim", 36, timestamps.size)
+            timestamps.sorted().forEachIndexed { index, timeUs ->
+                assertEquals("Video timestamp $index", index * 1_000_000.0 / 12, timeUs.toDouble(), 2.0)
+                assertTrue("No frame may reach the exclusive trim end", timeUs < 3_000_000L)
+            }
+            assertEquals(1080, tracks[video].getInteger(MediaFormat.KEY_WIDTH))
+            assertEquals(1920, tracks[video].getInteger(MediaFormat.KEY_HEIGHT))
+            for (track in listOf(video, audio)) {
+                assertEquals(
+                    "${tracks[track].getString(MediaFormat.KEY_MIME)} duration",
+                    3_000_000.0, tracks[track].getLong(MediaFormat.KEY_DURATION).toDouble(), 70_000.0,
+                )
+            }
+        } finally {
+            extractor.release()
+        }
     }
 
     @Test

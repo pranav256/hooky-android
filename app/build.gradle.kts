@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "dev.pivocut.android"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.hooky.android"
@@ -46,7 +46,7 @@ android {
 }
 
 val roomVersion = "2.7.2"
-val media3Version = "1.6.1"
+val media3Version = "1.11.1"
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")

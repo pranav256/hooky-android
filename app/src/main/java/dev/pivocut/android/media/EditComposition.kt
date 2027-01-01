@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
@@ -77,9 +78,11 @@ internal fun buildEditComposition(context: Context, spec: MediaExportSpec): Prep
         val trackFrames = videoTracks.map { (index, track) -> mediaTrackFrame(track, trackMetadata[index].width, trackMetadata[index].height) }
         val sequences = mutableListOf<EditedMediaItemSequence>()
         for ((index, track) in videoTracks) {
-            val builder = EditedMediaItemSequence.Builder()
-            val start = track.start.mediaTimeMs(); val end = track.end.mediaTimeMs()
             val info = trackMetadata[index]
+            val builder = EditedMediaItemSequence.Builder(
+                if (info.hasAudio) setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO) else setOf(C.TRACK_TYPE_VIDEO),
+            )
+            val start = track.start.mediaTimeMs(); val end = track.end.mediaTimeMs()
             val frame = mediaTrackFrame(track, info.width, info.height)
             if (start > 0L) builder.addItem(padding(start, frame.width, frame.height))
             val audio = if (info.hasAudio) listOf(ClipAudioProcessor(ClipEffects(audioVolume = track.volume), end - start)) else emptyList()
@@ -90,7 +93,9 @@ internal fun buildEditComposition(context: Context, spec: MediaExportSpec): Prep
             if (end < duration) builder.addItem(padding(duration - end, frame.width, frame.height))
             sequences += builder.build()
         }
-        val base = EditedMediaItemSequence.Builder()
+        val base = EditedMediaItemSequence.Builder(
+            if (metadata.any { it.hasAudio }) setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO) else setOf(C.TRACK_TYPE_VIDEO),
+        )
         val captions = compositionCaptions(spec)
         val motion = effects.primaryMotion()
         var timelineOffset = 0L
@@ -129,7 +134,7 @@ internal fun buildEditComposition(context: Context, spec: MediaExportSpec): Prep
         }
         sequences += base.build()
         effects.tracks.withIndex().filter { it.value.kind == "audio" }.forEach { (index, track) ->
-            val builder = EditedMediaItemSequence.Builder()
+            val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
             val start = track.start.mediaTimeMs(); val length = track.end.mediaTimeMs() - start
             if (start > 0) builder.addGap(start * 1000L)
             builder.addItem(EditedMediaItem.Builder(mediaItem(track.source.ifBlank { spec.sourceUri },
@@ -153,7 +158,7 @@ internal fun buildEditComposition(context: Context, spec: MediaExportSpec): Prep
                     return StaticOverlaySettings.Builder().setAlphaScale(if (time >= track.start && time < track.end) track.opacity else 0f)
                         .setBackgroundFrameAnchor(2f * frame.x - 1f, 1f - 2f * frame.y).build()
                 }
-            }).setEffects(Effects(emptyList(), global)).experimentalSetForceAudioTrack(hasAudio).build()
+            }).setEffects(Effects(emptyList(), global)).build()
         return PreparedComposition(composition, hasAudio, temporary)
     } catch (error: Exception) {
         temporary.forEach { it.delete() }

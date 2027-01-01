@@ -15,7 +15,7 @@ In the full Pivocut workspace, read [the shared guide](../AGENTS.md) once and us
 
 - Use the existing local `Hooky34` Android 14 emulator for routine agent-run checks. Start it on demand and continue there when the owner's phone is unavailable. The AVD home is `C:/Users/Pranav/.codex/tooling/hooky-android/avd` and the SDK is the adjacent `android-sdk` directory. Keep the baseline intact with `-read-only -no-window -no-snapshot -port 5582`; run the emulator in a managed shell session. Use T3 Device tools and the returned bound command for app launches and UI. The owner's Xiaomi also has remembered Wi-Fi pairing with this PC. Reuse it when available without requesting a new code unless pairing was actually revoked. Android 14 can disable wireless debugging after network changes or reboot, so physical-device availability must not block routine checks.
 
-Use JDK 17, Android SDK 35 and Build Tools 35.0.0 for this checkout. Check [the build file](app/build.gradle.kts) and [CI](.github/workflows/android.yml) when versions change. On Windows use the wrapper below, or `./gradlew` on Unix.
+Use JDK 17, Android SDK 36 and Build Tools 35.0.0 for this checkout. Check [the build file](app/build.gradle.kts) and [CI](.github/workflows/android.yml) when versions change. On Windows use the wrapper below, or `./gradlew` on Unix.
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
