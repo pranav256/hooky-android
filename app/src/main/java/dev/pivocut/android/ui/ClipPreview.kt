@@ -178,8 +178,13 @@ internal fun ClipPreview(
             player.setVideoEffects(effects.create())
             audioProcessor.update(effects.clipEffects, effects.durationMs)
             activeEffects = effects
-            // Re-render a paused frame after a crop, style, or caption edit.
-            if (!player.isPlaying) seekPreview(player.currentPosition)
+            if (!player.isPlaying) {
+                val position = player.currentPosition
+                // Reprepare paused effects because same-position seeks can stall clipped media.
+                player.stop()
+                audioProcessor.seekTo(position)
+                player.prepare()
+            }
         }
     }
     LaunchedEffect(player, selectedRange) {
